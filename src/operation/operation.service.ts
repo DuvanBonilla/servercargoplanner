@@ -18,7 +18,13 @@ import { ModuleRef } from '@nestjs/core';
 import { getWeekNumber, getStartOfWeek, toLocalDate, isHoliday } from 'src/common/utils/dateType';
 import { OperationNotFoundException } from './exceptions/operation-not-found.exception';
 import { TokenGenerationFailedException } from './exceptions/token-generation-failed.exception';
-import { formatColombianDate, getColombianDateTime } from 'src/common/utils/dateColombia';
+import {
+  formatColombianDate,
+  getColombianDateTime,
+  getColombianToday,
+  getColombianStartOfCalendarDay,
+  DAY_MS,
+} from 'src/common/utils/dateColombia';
 import { OperationTokenService } from './services/operation-token.service';
 import { OperationEmailService } from './services/operation-email.service';
 import { ConfigurationService } from 'src/configuration/configuration.service';
@@ -2149,12 +2155,35 @@ export class OperationService {
    * Si no se recibe hora, retorna la fecha a medianoche.
    */
   private combineDateAndTime(date: Date | string, time?: string): Date {
-    const combined = toLocalDate(date);
-    if (time) {
-      const [hours, minutes] = time.split(':').map(Number);
-      combined.setHours(hours || 0, minutes || 0, 0, 0);
-    }
-    return combined;
+    // La fecha/hora de la operación están en hora de Colombia. Con setHours en
+    // la zona del servidor (UTC en DigitalOcean) 08:00 se tomaba como 08:00 UTC
+    // (03:00 Colombia) y el límite de horas vencía 5 horas antes.
+    return this.colombianInstant(toLocalDate(date), time);
+  }
+
+  /**
+   * Instante real (UTC) de una fecha calendario + hora "HH:MM" de Colombia,
+   * independiente de la zona horaria del proceso. [day] es una fecha de
+   * calendario como la que devuelve toLocalDate (se leen sus getters locales).
+   */
+  private colombianInstant(day: Date, time?: string): Date {
+    const ymd = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+    const start = getColombianStartOfCalendarDay(ymd);
+    if (!time) return start;
+    const [hours, minutes] = time.split(':').map(Number);
+    return new Date(
+      start.getTime() + ((hours || 0) * 60 + (minutes || 0)) * 60 * 1000,
+    );
+  }
+
+  /** DD/MM/YYYY de una fecha calendario (getters locales, como toLocalDate). */
+  private formatCalendarDay(day: Date): string {
+    return `${String(day.getDate()).padStart(2, '0')}/${String(day.getMonth() + 1).padStart(2, '0')}/${day.getFullYear()}`;
+  }
+
+  /** Último milisegundo (23:59:59.999 hora Colombia) del día calendario [day]. */
+  private endOfColombianDay(day: Date): Date {
+    return new Date(this.colombianInstant(day).getTime() + DAY_MS - 1);
   }
 
   /**
@@ -2169,6 +2198,7 @@ export class OperationService {
   private async validateWeeksLimitForEdit(
     isSupervisor: boolean,
     dateStart?: string | Date | null,
+    dateEnd?: string | Date | null,
   ): Promise<{ message: string; status: number } | null> {
     if (!isSupervisor || !dateStart) return null;
 
@@ -2182,8 +2212,30 @@ export class OperationService {
     const weeksLimit = Number(semanasConfig.value);
     const operationDate = toLocalDate(dateStart);
 
-    // Inicio (lunes) de la semana actual, en hora colombiana
-    const startOfCurrentWeek = getStartOfWeek(getColombianDateTime());
+    // Las mismas excepciones de fin de semana que completar/eliminar
+    // Caso domingo. La operación empieza el domingo y termina el lunes siguiente (fecha de fin = inicio + 1 día). Ejemplo: empieza el domingo 15/11 y termina el lunes 16/11. Se puede completar o eliminar hasta el lunes 16/11 a las 23:59:59.
+    // Caso viernes. La operación empieza y termina el mismo viernes. Ejemplo: viernes 13/11 a 13/11. Se puede completar o eliminar hasta el lunes 16/11 a las 23:59:59, o hasta el siguiente día hábil si ese lunes es festivo.
+
+    // Si la operación aún no tiene dateEnd (sigue en curso y el supervisor la está cerrando), se evalúa con el fin que exige cada caso (domingo -> lunes siguiente; viernes -> mismo día).
+    let endForException: Date | null = dateEnd ? toLocalDate(dateEnd) : null;
+    if (!endForException) {
+      endForException = new Date(operationDate);
+      if (operationDate.getDay() === 0) {
+        endForException.setDate(endForException.getDate() + 1);
+      }
+    }
+    const exception = this.getHoursLimitWeekendException(
+      operationDate,
+      endForException,
+      getColombianDateTime(),
+    );
+    if (exception === null) return null;
+
+    // Inicio (lunes) de la semana actual según el día calendario de Colombia.
+    // getColombianDateTime() es el instante real y toLocalDate lo lee en UTC:
+    // desde las 7 p. m. de Colombia ya es "mañana" y un domingo en la noche la
+    // semana pasaba a iniciar el lunes siguiente, bloqueando la semana en curso.
+    const startOfCurrentWeek = getStartOfWeek(getColombianToday());
 
     // Límite inferior: retroceder (weeksLimit - 1) semanas desde el inicio de la semana actual
     const lowerBoundDate = new Date(startOfCurrentWeek);
@@ -2221,7 +2273,9 @@ export class OperationService {
     dateEnd: Date | null,
     now: Date,
   ): { message: string; status: number } | null | undefined {
-    const startOfCurrentWeek = getStartOfWeek(now); // lunes de la semana ISO actual
+    // Lunes de la semana ISO actual según el día calendario de Colombia (no el
+    // día UTC de `now`, que después de las 7 p. m. ya es el siguiente).
+    const startOfCurrentWeek = getStartOfWeek(getColombianToday());
     const startOfPreviousWeek = new Date(startOfCurrentWeek);
     startOfPreviousWeek.setDate(startOfCurrentWeek.getDate() - 7);
 
@@ -2236,11 +2290,11 @@ export class OperationService {
       const expectedDateEnd = new Date(operationDate);
       expectedDateEnd.setDate(expectedDateEnd.getDate() + 1);
       if (dateEnd.getTime() === expectedDateEnd.getTime()) {
-        const deadline = new Date(dateEnd);
-        deadline.setHours(23, 59, 59, 999);
+        // Plazo: lunes 23:59:59 hora Colombia (no hora del servidor)
+        const deadline = this.endOfColombianDay(dateEnd);
         if (now > deadline) {
           return {
-            message: `Como SUPERVISOR ya pasó el plazo (${formatColombianDate(deadline)}) para completar o eliminar esta operación.`,
+            message: `Como SUPERVISOR ya pasó el plazo (${this.formatCalendarDay(dateEnd)}) para completar o eliminar esta operación.`,
             status: 400,
           };
         }
@@ -2256,12 +2310,12 @@ export class OperationService {
       while (isHoliday(deadlineDay)) {
         deadlineDay.setDate(deadlineDay.getDate() + 1);
       }
-      const deadline = new Date(deadlineDay);
-      deadline.setHours(23, 59, 59, 999);
+      // Plazo: 23:59:59 hora Colombia del día hábil (no hora del servidor)
+      const deadline = this.endOfColombianDay(deadlineDay);
 
       if (now > deadline) {
         return {
-          message: `Como SUPERVISOR ya pasó el plazo (${formatColombianDate(deadline)}) para completar o eliminar esta operación.`,
+          message: `Como SUPERVISOR ya pasó el plazo (${this.formatCalendarDay(deadlineDay)}) para completar o eliminar esta operación.`,
           status: 400,
         };
       }
@@ -2317,7 +2371,8 @@ export class OperationService {
     );
     if (exceptionResult !== undefined) return exceptionResult;
 
-    const startOfCurrentWeek = getStartOfWeek(now);
+    // Semana actual según el día calendario de Colombia (ver validateWeeksLimitForEdit)
+    const startOfCurrentWeek = getStartOfWeek(getColombianToday());
     const startOfNextWeek = new Date(startOfCurrentWeek);
     startOfNextWeek.setDate(startOfCurrentWeek.getDate() + 7);
 
@@ -2770,6 +2825,7 @@ export class OperationService {
         const weeksLimitError = await this.validateWeeksLimitForEdit(
           !!isSupervisor,
           effectiveDateStart,
+          effectiveDateEnd,
         );
         if (weeksLimitError) return weeksLimitError;
       }
@@ -2809,6 +2865,67 @@ export class OperationService {
             this.prisma.billDetail.deleteMany({ where: { id_bill: { in: staleBillIds } } }),
             this.prisma.bill.deleteMany({ where: { id: { in: staleBillIds } } }),
           ]);
+        }
+      }
+
+      // ✅ Los "update" de trabajadores deben apuntar a grupos que EXISTEN en esta
+      // operación (los grupos nuevos llegan por "connect"). Un id desconocido
+      // (p. ej. un "temp_…" que el cliente no refrescó tras crear el grupo) se
+      // ignoraba en silencio y se respondía 200 sin guardar nada.
+      const updateGroupIds: string[] = Array.isArray(workers?.update)
+        ? [
+            ...new Set<string>(
+              workers.update
+                .map((u: any) => u?.id_group)
+                .filter((g: any) => g !== undefined && g !== null && g !== '')
+                .map((g: any) => String(g)),
+            ),
+          ]
+        : [];
+      if (updateGroupIds.length > 0) {
+        const existing = await this.prisma.operation_Worker.findMany({
+          where: { id_operation: id, id_group: { in: updateGroupIds } },
+          select: { id_group: true },
+          distinct: ['id_group'],
+        });
+        const existingIds = new Set(existing.map((e) => String(e.id_group)));
+        const missing = updateGroupIds.filter((g) => !existingIds.has(g));
+        if (missing.length > 0) {
+          return {
+            message: `El grupo no existe en esta operación (${missing.join(', ')}). Recarga la operación e inténtalo de nuevo.`,
+            status: 400,
+          };
+        }
+      }
+
+      // ✅ Un grupo con factura (bill) no puede quedar sin fecha/hora de fin: la
+      // factura se calculó con ese horario. Solo se permite cambiarlo (p. ej. al
+      // corregir una operación RECHAZADA), no borrarlo.
+      const groupsClearingEnd: string[] = Array.isArray(workers?.update)
+        ? [
+            ...new Set<string>(
+              workers.update
+                .filter(
+                  (u: any) =>
+                    u?.id_group &&
+                    ((Object.prototype.hasOwnProperty.call(u, 'dateEnd') && u.dateEnd === null) ||
+                      (Object.prototype.hasOwnProperty.call(u, 'timeEnd') && u.timeEnd === null)),
+                )
+                .map((u: any) => String(u.id_group)),
+            ),
+          ]
+        : [];
+      if (groupsClearingEnd.length > 0) {
+        const billedGroup = await this.prisma.bill.findFirst({
+          where: { id_operation: id, id_group: { in: groupsClearingEnd } },
+          select: { id_group: true },
+        });
+        if (billedGroup) {
+          return {
+            message:
+              'No se puede quitar la fecha/hora de finalización de un grupo que ya tiene factura generada.',
+            status: 400,
+          };
         }
       }
 
@@ -2874,7 +2991,9 @@ export class OperationService {
       // había fijado, un grupo que termina después no lo actualiza.
       let computedDateEnd: string | undefined;
       let computedTimeEnd: string | undefined;
-      if (workers || (groups && Array.isArray(groups) && groups.length > 0)) {
+      const groupsWereProcessed =
+        !!workers || (Array.isArray(groups) && groups.length > 0);
+      if (groupsWereProcessed) {
         const latestEnd = await this.getLatestGroupEndDateTime(id);
         if (latestEnd) {
           computedDateEnd = latestEnd.date.toISOString();
@@ -2892,6 +3011,25 @@ export class OperationService {
         timeStrat,
         timeEnd ?? computedTimeEnd, // ✅ ASEGURAR QUE SE PASE timeEnd
       );
+
+      // ✅ La operación no puede tener fin si ningún grupo lo tiene (sigue en curso).
+      // Se borra cuando:
+      //  - el cliente envía dateEnd/timeEnd = null de forma explícita, o
+      //  - este guardado procesó grupos/trabajadores y ningún grupo conserva fin
+      //    (aunque el cliente haya enviado una fecha de fin desactualizada).
+      // Completar (COMPLETED) no se toca: ese flujo fija el fin real.
+      const explicitClearEnd =
+        Object.prototype.hasOwnProperty.call(updateOperationDto, 'dateEnd') &&
+        dateEnd === null;
+      if (
+        (explicitClearEnd || groupsWereProcessed) &&
+        !computedDateEnd &&
+        operationUpdateData.status !== StatusOperation.COMPLETED
+      ) {
+        operationUpdateData.dateEnd = null;
+        operationUpdateData.timeEnd = null;
+        operationUpdateData.op_duration = 0; // mismo valor por defecto del schema
+      }
 
       //   SI INTENTAN COMPLETAR UNA OPERACIÓN ESPECIAL,
       // EN LUGAR DE COMPLETED DEBE PASAR A TO_APPROVED
