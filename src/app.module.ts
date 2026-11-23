@@ -24,6 +24,7 @@ import { DocsController } from './docs/docs.controller';
 import { DocsModule } from './docs/docs.module';
 import { DocsAuthMiddleware } from './common/middleware/docs-auth.middleware';
 import { RequestLoggerMiddleware } from './common/middleware/request-logger.middleware';
+import { AppVersionMiddleware } from './common/middleware/app-version.middleware';
 import { CommonModule } from './common/common.module';
 import { FeedingModule } from './feeding/feeding.module';
 import { InabilityModule } from './inability/inability.module';
@@ -99,12 +100,15 @@ import { AppLogModule } from './app-log/app-log.module';
   providers: [
     DocsAuthMiddleware,
     RequestLoggerMiddleware,
+    AppVersionMiddleware,
   ],
   controllers: [AppController, DocsController],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
     consumer.apply(RequestLoggerMiddleware).forRoutes('*path');
+    // Después del logger, para que los 426 también queden registrados
+    consumer.apply(AppVersionMiddleware).forRoutes('*path');
 
     consumer
       .apply(DocsAuthMiddleware)

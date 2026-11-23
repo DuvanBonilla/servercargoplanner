@@ -44,6 +44,19 @@ export const getColombianStartOfDay = (date: Date): Date => {
 };
 
 /**
+ * Hora del día en Colombia como fracción de día (formato de hora de Excel).
+ * `date` es un instante UTC real (ej. createAt).
+ */
+export const getColombianTimeOfDayFraction = (date: Date): number => {
+  const bogotaShifted = new Date(date.getTime() - COLOMBIA_OFFSET_MS);
+  const seconds =
+    bogotaShifted.getUTCHours() * 3600 +
+    bogotaShifted.getUTCMinutes() * 60 +
+    bogotaShifted.getUTCSeconds();
+  return seconds / 86400;
+};
+
+/**
  * Crea el fin del día en zona horaria de Colombia.
  */
 export const getColombianEndOfDay = (date: Date): Date => {
@@ -124,13 +137,8 @@ export const formatColombianISODate = (
   return `${year}-${month}-${day}`;
 };
 
-/**
- * Convierte una fecha calendario a medianoche UTC, que es como Prisma
- * guarda y devuelve las columnas de solo fecha (@db.Date).
- * @param date 'YYYY-MM-DD', Date de una columna @db.Date o timestamp
- */
-export const toColombianDateOnly = (date: Date | string | number): Date =>
-  new Date(`${formatColombianISODate(date)}T00:00:00.000Z`);
+/** Milisegundos de un día */
+export const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Día calendario de HOY en Colombia, como fecha de solo día (medianoche UTC).
@@ -149,31 +157,11 @@ export const getColombianToday = (): Date => {
 };
 
 /**
- * Instante (UTC) en que empieza en Colombia el día calendario indicado.
- * A diferencia de getColombianStartOfDay (que recibe un instante), recibe una
- * fecha calendario: 'YYYY-MM-DD' o una fecha de solo día (@db.Date).
+ * Instante (UTC) en que empieza en Colombia el día calendario indicado
+ * ('YYYY-MM-DD' o una fecha de solo día @db.Date).
  */
 export const getColombianStartOfCalendarDay = (date: Date | string): Date =>
-  new Date(toColombianDateOnly(date).getTime() + COLOMBIA_OFFSET_MS);
-
-/**
- * Suma (o resta, si es negativo) días calendario a una fecha de solo día.
- */
-export const addColombianDays = (date: Date, days: number): Date =>
-  new Date(toColombianDateOnly(date).getTime() + days * DAY_MS);
-
-/**
- * Suma meses calendario a una fecha de solo día. Si el día no existe en el
- * mes destino se desborda al siguiente (31-ene + 3 meses = 1-may), de modo
- * que "inicio + N meses - 1 día" da el último día de un periodo de N meses.
- */
-export const addColombianMonths = (date: Date, months: number): Date => {
-  const d = toColombianDateOnly(date);
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, d.getUTCDate()));
-};
-
-/**
- * Días calendario entre dos fechas de solo día (negativo si `to` es anterior).
- */
-export const getDaysBetween = (from: Date, to: Date): number =>
-  Math.round((toColombianDateOnly(to).getTime() - toColombianDateOnly(from).getTime()) / DAY_MS);
+  new Date(
+    new Date(`${formatColombianISODate(date)}T00:00:00.000Z`).getTime() +
+      COLOMBIA_OFFSET_MS,
+  );
