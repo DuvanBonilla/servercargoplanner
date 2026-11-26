@@ -522,6 +522,10 @@ model Tariff {
   settle_payment        YES_NO             @default(NO)
   pay_units            Decimal?           @db.Decimal(15, 3)
   agreed_hours          Decimal?           @db.Decimal(15, 3)
+  // Festivo: YES = los recargos festivos (FOD..FEN, FAC_FOD..FAC_FEN) se toman tal cual;
+  // NO = se fuerzan a 1. holiday_surcharge es el recargo que la web suma al ordinario (ej. 0.9).
+  holiday               YES_NO             @default(YES)
+  holiday_surcharge     Decimal?           @db.Decimal(15, 3)
   OD                    Decimal            @db.Decimal(15, 3)
   ON                    Decimal            @db.Decimal(15, 3)
   ED                    Decimal            @db.Decimal(15, 3)
@@ -575,6 +579,8 @@ model Bill {
   // id_tariff         Int
   // tariff            Tariff    @relation(fields: [id_tariff], references: [id])
   amount            Decimal?   @db.Decimal(15, 3)
+  // Cantidad de facturación (servicio alternativo). NULL = usar `amount` (facturas anteriores)
+  amount_bill       Decimal?   @db.Decimal(15, 3)
   number_of_workers Int
   total_bill        Decimal   @db.Decimal(15, 3)
   total_paysheet    Decimal   @db.Decimal(15, 3)

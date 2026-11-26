@@ -71,10 +71,8 @@ export class BillService {
     );
 
     // ================================
-    // ✅ DETERMINAR EL ESTADO DE LA BILL
     // Una operación solo se considera "especial" (requiere aprobación del cliente)
-    // si TODOS sus grupos usan un servicio especial. Si es una mezcla (algunos
-    // grupos especiales y otros no), tratarla como especial rompía el flujo de
+    // si TODOS sus grupos usan un servicio especial. Si es una mezcla (algunos grupos especiales y otros no), tratarla como especial rompía el flujo de
     // facturación normal de los grupos no especiales. La app móvil ya exige esto.
     // ================================
     const isSpecialOperation = await this.isOperationFullySpecial(
@@ -163,11 +161,7 @@ export class BillService {
   }
 
   /**
-   * Una operación solo se considera "especial" (requiere aprobación del cliente vía
-   * QR/token, factura en TO_APPROVED) cuando TODOS sus trabajadores/grupos usan una
-   * tarifa con isSpecial = YES. Antes se marcaba especial con que UNO solo lo fuera,
-   * lo que hacía que operaciones mixtas (un grupo especial + uno normal) quedaran
-   * completas/aprobadas apenas se facturaba el grupo especial, sin pedir los demás.
+   * Una operación solo se considera "especial" (requiere aprobación del cliente vía QR/token, factura en TO_APPROVED) 
    */
   private async isOperationFullySpecial(operationId: number): Promise<boolean> {
     const totalWorkers = await this.prisma.operation_Worker.count({
@@ -538,11 +532,48 @@ export class BillService {
     }
   }
 
+  /**
+   * Cantidad de FACTURACIÓN de un grupo con servicio alternativo.
+   * `amount` es la cantidad de nómina; `amount_bill` la de facturación.
+   * Facturas anteriores (amount_bill NULL) siguen usando `amount` para ambas.
+   */
+  private resolveBillingAmount(
+    group: { amount?: number; amount_bill?: number },
+    amountDb?: number | null,
+    amountBillDb?: unknown,
+  ): number {
+    return (
+      Number(group.amount_bill) ||
+      Number(amountBillDb) ||
+      Number(group.amount) ||
+      Number(amountDb) ||
+      0
+    );
+  }
+
+  /**
+   * Cantidad base del pay_rate de un trabajador en servicio alternativo cuando
+   * la unidad de facturación es por cantidad: si la nómina también es por
+   * cantidad se reparte la cantidad de nómina; si no, la de facturación.
+   */
+  private resolveAlternativePayRateAmount(
+    paysheetUnit: string | undefined,
+    group: { amount?: number; amount_bill?: number },
+    amountDb?: number | null,
+    amountBillDb?: unknown,
+  ): number {
+    const paysheetIsQuantity = paysheetUnit !== 'HORAS' && paysheetUnit !== 'JORNAL';
+    return paysheetIsQuantity
+      ? Number(group.amount) || Number(amountDb) || 0
+      : this.resolveBillingAmount(group, amountDb, amountBillDb);
+  }
+
   // Calcular totales para servicio alternativo
   private async calculateAlternativeServiceTotals(
     matchingGroupSummary: any,
     group: GroupBillDto,
     amountDb?: number,
+    amountBillDb?: unknown,
   ) {
     const facturationUnit =
       matchingGroupSummary.facturation_unit ||
@@ -588,11 +619,7 @@ export class BillService {
         totalFacturation = factResult.groupResults[0].billing.totalAmount;
       }
     } else {
-      // ✅ FALLBACK a amountDb: en el flujo de recalcular horas (PATCH /bill/:id),
-      // el modal solo edita HOD/HON y envía group.amount en 0/undefined porque no
-      // es un campo editable ahí. Sin este fallback, la cantidad de la unidad de
-      // facturación (p. ej. CONTENEDORES) se perdía y total_bill quedaba en 0.
-      const amount = group.amount || amountDb || 0;
+      const amount = this.resolveBillingAmount(group, amountDb, amountBillDb);
       totalFacturation = amount * facturationTariff;
     }
 
@@ -608,14 +635,6 @@ export class BillService {
 
       // console.log('método calculateAlternativeServiceTotals - Nómina:', paysheetResult);
 
-
-      // ✅ NO sumar compensatorio otra vez aquí: processHoursGroups() ya lo
-      // calcula y lo incluye dentro de totalFinalPayroll (ver
-      // HoursCalculationService.calculateHoursGroupResult, "SIEMPRE incluir
-      // para servicios por HORAS"). Este bloque volvía a calcular y sumar el
-      // mismo compensatorio una segunda vez, inflando total_paysheet (y por
-      // ende el pago por trabajador) tanto al crear como al recalcular la
-      // factura.
       totalPaysheet = paysheetResult.totalFinalPayroll;
     } else if (paysheetUnit === 'JORNAL') {
       const paysheetResult = this.payrollCalculationService.processJornalGroups(
@@ -750,125 +769,8 @@ export class BillService {
     operationId: number,
     userId: number,
     groupDto: GroupBillDto,
-    matchingGroupSummary?: any, // ✅ Nuevo parámetro opcional
+    matchingGroupSummary?: any, 
   ) {
-
-    //     // ✅ OBTENER FECHAS CORRECTAS DE LA OPERACIÓN
-    //   const operation = result.operation || result.operationData;
-
-    //   const realDateStart = operation?.dateStart || result.dateStart;
-    //   const realTimeStart = operation?.timeStrat || result.timeStart;
-    //   const realDateEnd = operation?.dateEnd || result.dateEnd;
-    //   const realTimeEnd = operation?.timeEnd || result.timeEnd;
-
-    //   // ✅ CALCULAR DURACIÓN REAL
-    //   let realDuration = 0;
-    //   if (realDateStart && realTimeStart && realDateEnd && realTimeEnd) {
-    //     const start = new Date(realDateStart);
-    //     const [sh, sm] = realTimeStart.split(':').map(Number);
-    //     start.setHours(sh, sm, 0, 0);
-
-    //     const end = new Date(realDateEnd);
-    //     const [eh, em] = realTimeEnd.split(':').map(Number);
-    //     end.setHours(eh, em, 0, 0);
-
-    //     realDuration = Math.round(((end.getTime() - start.getTime()) / (1000 * 60 * 60)) * 100) / 100;
-    //   }
-
-    //     // ✅ CALCULAR COMPENSATORIO PARA TARIFAS DE HORAS
-    //      let totalFinalPayrollWithCompensatory = result.totalFinalPayroll;
-    //     if (matchingGroupSummary) {
-    //       // Siempre calcular compensatorio para servicios por HORAS
-    //       // Obtener datos necesarios para calcular compensatorio
-    //       const workerCount = matchingGroupSummary.workers?.length || result.workerCount || 0;
-    //       const paysheetTariff = matchingGroupSummary.paysheet_tariff ?? 
-    //                             matchingGroupSummary.tariffDetails?.paysheet_tariff ?? 0;
-    //       const groupDuration = Number(groupDto.group_hours) || 0;
-
-    //       // // Calcular horas de compensatorio
-    //       // const weekHours = 44; // valor por defecto
-    //       // const dayHours = weekHours / 6; // 7.333333 para 44 horas
-    //       // const compensatoryDay = dayHours / 6; // 1.222222 para 44 horas
-    //       // const compensatoryPerHour = compensatoryDay / dayHours; // compensatorio por hora
-    //       // const effectiveHours = Math.min(groupDuration, dayHours);
-    //       // const compensatoryHours = effectiveHours * compensatoryPerHour;
-    //       // const compensatoryAmount = compensatoryHours * workerCount * paysheetTariff;
-
-    //       // Siempre sumar al total paysheet para servicios por HORAS
-    //       // totalFinalPayrollWithCompensatory += compensatoryAmount;
-
-    // // =====================================================
-    // // ✅ OBTENER FECHAS REALES DESDE operation_worker
-    // // =====================================================
-
-    // const operationWorkers =
-    //   matchingGroupSummary?.workers || [];
-
-    // // Buscar fechas reales del grupo
-    // const validWorkers = operationWorkers.filter(
-    //   (w: any) =>
-    //     w.dateStart &&
-    //     w.timeStart &&
-    //     w.dateEnd &&
-    //     w.timeEnd,
-    // );
-
-    // // Ordenar por fecha/hora inicio
-    // validWorkers.sort((a: any, b: any) => {
-    //   const startA = new Date(
-    //     `${a.dateStart}T${a.timeStart}`,
-    //   ).getTime();
-
-    //   const startB = new Date(
-    //     `${b.dateStart}T${b.timeStart}`,
-    //   ).getTime();
-
-    //   return startA - startB;
-    // });
-
-    // // Fecha inicial real del grupo
-    // const firstWorker = validWorkers[0];
-
-    // // Fecha final real del grupo
-    // const lastWorker =
-    //   validWorkers[validWorkers.length - 1];
-
-    // const startDate = firstWorker?.dateStart
-    //   ? toLocalDate(firstWorker.dateStart)
-    //   : undefined;
-
-    // const endDate = lastWorker?.dateEnd
-    //   ? toLocalDate(lastWorker.dateEnd)
-    //   : undefined;
-
-    // // ✅ VALIDAR DOMINGO REAL DEL GRUPO
-    // const hasSundayReal =
-    //   startDate && endDate
-    //     ? hasSundayInRange(startDate, endDate)
-    //     : false;
-
-    // // Calcular compensatorio
-    // const weekHours = hasSundayReal ? 48 : 44;
-    // const dayHours = weekHours / 6;
-    // const compensatoryDay = dayHours / 6;
-    // const compensatoryPerHour = compensatoryDay / dayHours;
-
-    // const effectiveHours = Math.min(groupDuration, dayHours);
-
-    // const compensatoryHours =
-    //   effectiveHours * compensatoryPerHour;
-
-    // const compensatoryAmount =
-    //   compensatoryHours *
-    //   workerCount *
-    //   paysheetTariff;
-
-    // // ✅ SOLO SUMAR SI NO ES DOMINGO
-    // if (!hasSundayReal) {
-    //   totalFinalPayrollWithCompensatory += compensatoryAmount;
-    // }
-    //     }
-
     return {
       week_number: result.week_number,
       id_operation: operationId,
@@ -876,7 +778,6 @@ export class BillService {
       amount: 0,
       number_of_workers: result.workerCount,
       total_bill: result.totalFinalFacturation,
-      // total_paysheet: totalFinalPayrollWithCompensatory, // ✅ Usar el valor con compensatorio
       total_paysheet: result.totalFinalPayroll,
       number_of_hours: result.details.factHoursDistribution.totalHours,
       createdAt: new Date(),
@@ -991,24 +892,8 @@ export class BillService {
           ? hasSundayInRange(startDate, endDate)
           : false;
 
-
-
-      // if (startDate && endDate) {
-      //   hasSunday = hasSundayInRange(startDate, endDate);
-      //   console.log('🔍 [calculateCompensatoryForBill] Resultado verificación domingo:', {
-      //     billId: billDB.id,
-      //     hasSundayReal2,
-      //     fechaInicio: startDate.toISOString().split('T')[0],
-      //     fechaFin: endDate.toISOString().split('T')[0],
-      //     diaInicioSemana: startDate.getDay() === 0 ? 'DOMINGO' : ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][startDate.getDay() - 1],
-      //     diaFinSemana: endDate.getDay() === 0 ? 'DOMINGO' : ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][endDate.getDay() - 1],
-      //   });
-      // }
-
       // ✅ DOMINGO PARCIAL: si el grupo cruza un domingo (ej. sábado 18:30 →
-      // domingo 00:30), el compensatorio se calcula solo sobre las horas que
-      // NO caen en domingo. Si todo el rango es domingo (o faltan las horas),
-      // no aplica.
+      // domingo 00:30), el compensatorio se calcula solo sobre las horas que NO caen en domingo.
       let compensableDuration = groupDuration;
       let partialSundayInfo = '';
       if (hasSundayReal) {
@@ -1054,8 +939,6 @@ export class BillService {
           info: 'No se calcula compensatorio porque no hay horas ordinarias (HOD/HFOD/HON/HFON) en el grupo',
         };
       }
-
-      // =========================================================
       // ✅ CÁLCULO DEL COMPENSATORIO
       // =========================================================
       const sundayHoursConfig = await this.configurationService.findOneByName('HORAS_SEMANALES_DOMINGO');
@@ -1171,6 +1054,10 @@ export class BillService {
       id_operation: operationId,
       id_user: userId,
       amount: group.amount || 0,
+      amount_bill:
+        group.amount_bill !== undefined && group.amount_bill !== null
+          ? group.amount_bill
+          : null,
       number_of_workers: matchingGroupSummary.workers?.length || 0,
       total_bill: totalFacturation,
       total_paysheet: totalPaysheet,
@@ -1445,7 +1332,11 @@ export class BillService {
       if (facturationUnit !== 'HORAS' && facturationUnit !== 'JORNAL') {
         const totalUnitPays =
           group.pays?.reduce((sum, p) => sum + (Number(p.pay) || 0), 0) || 1;
-        payRate = (group.amount / totalUnitPays) * (Number(payWorker?.pay) || 1);
+        const payRateAmount = this.resolveAlternativePayRateAmount(
+          matchingGroupSummary.unit_of_measure,
+          group,
+        );
+        payRate = (payRateAmount / totalUnitPays) * (Number(payWorker?.pay) || 1);
       } else {
         payRate = payWorker?.pay || 1;
       }
@@ -2044,19 +1935,12 @@ export class BillService {
       ...billDB,
       op_duration: billDB.operation?.op_duration,
       compensatory,
-      // Código legible del grupo (ej. 1437901), resuelto desde operation.operationGroups
-      // Prioriza el id_group de operationWorker (misma fuente que usa el export a Excel) sobre bill.id_group,
-      // que puede quedar desactualizado si el grupo se reasignó después de crear la factura.
       groupCode: this.resolveGroupCode(billDB.operation, operationWorker?.id_group || billDB.id_group),
       // ✅ AGREGAR FECHAS DEL GRUPO (billDetails puede estar vacío si el grupo quedó sin trabajadores)
       dateStart_group: operationWorker?.dateStart ?? null,
       timeStart_group: operationWorker?.timeStart ?? null,
       dateEnd_group: operationWorker?.dateEnd ?? null,
       timeEnd_group: operationWorker?.timeEnd ?? null,
-      // FACTURACIÓN = columnas FAC_*, NÓMINA = columnas sin prefijo (igual que
-      // updateBillFields). Antes estaban invertidas: al guardar fechas del grupo
-      // desde el reporte, el front pintaba la respuesta y la nómina aparecía en
-      // facturación (y se persistía invertida al volver a guardar).
       billHoursDistribution: {
         HOD: billDB.FAC_HOD,
         HON: billDB.FAC_HON,
@@ -2348,6 +2232,8 @@ export class BillService {
       const updateBillDto: UpdateBillDto = {
         id: String(bill.id_group || ''),
         amount: Number(bill.amount),
+        amount_bill:
+          bill.amount_bill !== null ? Number(bill.amount_bill) : undefined,
         group_hours: bill.group_hours ? new Decimal(bill.group_hours.toString()) : new Decimal(0),
         billHoursDistribution: {
           HOD: Number(bill.FAC_HOD) || 0,
@@ -2390,10 +2276,6 @@ export class BillService {
         Number(bill.amount),
         bill,
       );
-
-      // ❌ REMOVIDO: No llamar recursivamente recalculateGroupHoursFromWorkerDates
-      // para evitar bucles infinitos cuando se llama desde recalculateGroupHoursFromWorkerDates
-
       return {
         success: true,
         message: 'Factura recalculada con los nuevos trabajadores',
@@ -2476,7 +2358,8 @@ export class BillService {
       (group) =>
         group.billHoursDistribution ||
         group.paysheetHoursDistribution ||
-        typeof group.amount !== 'undefined',
+        typeof group.amount !== 'undefined' ||
+        typeof group.amount_bill !== 'undefined',
     );
   }
 
@@ -2498,13 +2381,13 @@ export class BillService {
       }
 
       // === ACTUALIZAR AMOUNT SI SE PROPORCIONA ===
-      // ✅ Usar chequeo "truthy" (no solo !== undefined): el modal de "Recalcular
-      // Horas" no tiene campo editable de cantidad para grupos de servicio
-      // alternativo y siempre envía amount: 0 en el payload. Persistir ese 0
-      // borraba la cantidad real (p. ej. contenedores) guardada en la Bill,
-      // dejando total_bill en 0 en la siguiente recalculación.
       if (group.amount) {
         updateData.amount = group.amount;
+      }
+
+      // Cantidad de facturación (servicio alternativo)
+      if (group.amount_bill) {
+        updateData.amount_bill = group.amount_bill;
       }
 
       // NOTA: group_hours NO se actualiza aquí porque se calcula automáticamente
@@ -2649,6 +2532,7 @@ export class BillService {
       totalFacturationGroup,
       id_operation,
       amountDb,
+      billDb?.amount_bill,
     );
 
     // ✅ CALCULAR EL week_number BASADO EN LA FECHA DEL GRUPO
@@ -2660,10 +2544,6 @@ export class BillService {
     }
 
     // ✅ total_bill/total_paysheet son Decimal(15,3): máximo 12 dígitos enteros.
-    // Redondeamos a 3 decimales (la escala de la columna) y validamos el rango
-    // ANTES de escribir en BD: si algún cálculo de horas/tarifas se disparó por
-    // un error de datos, preferimos fallar con un mensaje claro en vez de dejar
-    // que Postgres tire "desbordamiento de campo numeric" sin contexto.
     const MAX_DECIMAL_15_3 = 999_999_999_999.999;
     const roundedTotalAmount = Math.round(totalAmount * 1000) / 1000;
     const roundedTotalPaysheet = Math.round(totalPaysheet * 1000) / 1000;
@@ -2777,23 +2657,12 @@ export class BillService {
     ) {
       // ✅ RECONSTRUIR dateRange: matchingGroupSummary aquí viene directo de
       // validateOperationID.workerGroups (sin pasar por summarizeWorkerGroups),
-      // por lo que no trae `dateRange`, solo `schedule`. Sin esto,
-      // calculateAlternativeServiceTotals → processHoursGroups recibe
-      // startDate/endDate undefined y calculateCompensatoryHours lanza
-      // "Se requieren startDate y endDate...".
       if (!matchingGroupSummary.dateRange) {
         matchingGroupSummary.dateRange = {
           start: matchingGroupSummary.schedule?.dateStart,
           end: matchingGroupSummary.schedule?.dateEnd,
         };
       }
-
-      // ✅ Igual que en las ramas JORNAL/HORAS de arriba: matchingGroupSummary
-      // no trae workerCount en este flujo (viene directo de
-      // validateOperationID.workerGroups, no de summarizeWorkerGroups). Sin
-      // esto, el compensatorio dentro de processHoursGroups caía a 1
-      // trabajador en vez de los reales, dejando total_paysheet muy por
-      // debajo de lo esperado.
       matchingGroupSummary.workerCount =
         matchingGroupSummary.workers?.length || 0;
 
@@ -2802,6 +2671,7 @@ export class BillService {
           matchingGroupSummary,
           group,
           amountDb,
+          billDb?.amount_bill,
         );
       totalPaysheetGroup = totalPaysheet;
       totalFacturationGroup = totalFacturation;
@@ -2826,6 +2696,7 @@ export class BillService {
     totalFacturationGroup: number,
     operationId?: number,
     amountDb?: number,
+    amountBillDb?: unknown,
   ) {
     // ✅ CORRECCIÓN: Obtener los trabajadores del grupo desde la BD si pays está vacío o mal formado
     const operationWorkers = await this.prisma.operation_Worker.findMany({
@@ -2896,7 +2767,7 @@ export class BillService {
         // alternativo y siempre manda group.amount en 0, así que simular el
         // existingBill con ese mismo 0 anulaba el fallback dentro de
         // calculatePayRateForWorker y dejaba pay_rate en 0 para todos.
-        { amount: group.amount || amountDb || 0 },
+        { amount: group.amount || amountDb || 0, amount_bill: amountBillDb },
       );
 
       // ✅ Si no existe el billDetail, crearlo
@@ -3026,6 +2897,7 @@ export class BillService {
           matchingGroupSummary,
           group,
           amountDb,
+          existingBill?.amount_bill,
         );
       totalPaysheetGroup = totalPaysheet;
       totalFacturationGroup = totalFacturation;
@@ -3167,8 +3039,12 @@ export class BillService {
           (sum, p) => sum + (Number(p.pay) || 0),
           0,
         );
-        const safeAmount =
-          Number(group.amount) || Number(existingBill?.amount) || 0;
+        const safeAmount = this.resolveAlternativePayRateAmount(
+          scheduleUnitOfMeasure,
+          group,
+          existingBill?.amount,
+          existingBill?.amount_bill,
+        );
         const safeTotalUnidades = Number(totalUnitPays) || 1;
         const safePayValue =
           payValue !== null && payValue !== undefined ? Number(payValue) : 1;
@@ -3369,12 +3245,16 @@ export class BillService {
             const updateBillDto: UpdateBillDto = {
               id: String(id_group),
               amount: Number(bill.amount) || 0, // ✅ USAR AMOUNT DE LA BD
+              amount_bill:
+                bill.amount_bill !== null && bill.amount_bill !== undefined
+                  ? Number(bill.amount_bill)
+                  : undefined,
               group_hours: new Decimal(groupHours.toString()),
               billHoursDistribution: {
                 HOD: Number(bill.HOD) || 0,
                 HON: Number(bill.HON) || 0,
                 HED: Number(bill.HED) || 0,
-                HEN: Number(bill.HEN) || 0,
+                HEN: Number(bill.HEN) || 0,  
                 HFOD: Number(bill.HFOD) || 0,
                 HFON: Number(bill.HFON) || 0,
                 HFED: Number(bill.HFED) || 0,
