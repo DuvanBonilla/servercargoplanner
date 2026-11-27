@@ -243,7 +243,8 @@ async function main() {
     r = await http().get('/worker/contracts/expiring').set(gh);
     const alertWorkers = Array.isArray(r.body) ? r.body.map((c) => c.id_worker) : [];
     check('por terminar (30 días por defecto) incluye los 3', [alert1.id, alert2.id, alert3.id].every((id) => alertWorkers.includes(id)), r.body);
-    check('contrato con renovación posterior no aparece', !alertWorkers.includes(worker.id));
+    // El contrato que ya se renovó no aparece (su renovación sí puede aparecer según la fecha de hoy)
+    check('contrato con renovación posterior no aparece', Array.isArray(r.body) && !r.body.some((c) => c.id === c2.id), r.body);
     r = await http().get('/worker/contracts/expiring?days=1').set(gh);
     const nextDay = Array.isArray(r.body) ? r.body.map((c) => c.id_worker) : [];
     check('days=1: solo el que termina mañana', nextDay.includes(alert1.id) && !nextDay.includes(alert2.id) && !nextDay.includes(alert3.id), r.body);
@@ -308,8 +309,11 @@ async function main() {
     const paths = Object.keys(doc.paths).filter((p) => p.includes('contracts'));
     const ops = paths.flatMap((p) => Object.values(doc.paths[p]) as any[]);
     check(`swagger: ${ops.length} operaciones de contratos en /worker con tag, bearer y summary`,
-      ops.length === 8 && paths.every((p) => p.startsWith('/worker/')) &&
+      ops.length === 7 && paths.every((p) => p.startsWith('/worker/')) &&
       ops.every((o) => o.tags?.includes('Worker contracts') && o.security?.[0]?.['access-token'] && o.summary), paths);
+    // Los contratos no se eliminan: no hay operación DELETE
+    check('swagger: no existe DELETE de contratos', ops.every((o) => !o.operationId?.toLowerCase().includes('remove')) &&
+      paths.every((p) => !doc.paths[p].delete), paths);
   } finally {
     await prisma.workerContract.deleteMany({ where: { id_worker: { in: testWorkerIds } } });
     await prisma.worker.deleteMany({ where: { id: { in: testWorkerIds } } });

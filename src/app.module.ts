@@ -48,6 +48,7 @@ import { ArlModule } from './arl/arl.module';
 import { CompanyModule } from './company/company.module';
 import { WorkerContractModule } from './worker-contract/worker-contract.module';
 import { MinimumWageModule } from './minimum-wage/minimum-wage.module';
+import { Cie10Module } from './cie10/cie10.module';
 import { AiUsageModule } from './ai-usage/ai-usage.module';
 import { AppLogModule } from './app-log/app-log.module';
 
@@ -94,6 +95,7 @@ import { AppLogModule } from './app-log/app-log.module';
     CompanyModule,
     WorkerContractModule,
     MinimumWageModule,
+    Cie10Module,
     AiUsageModule,
     AppLogModule,
   ],

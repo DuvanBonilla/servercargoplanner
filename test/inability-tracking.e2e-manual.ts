@@ -181,7 +181,16 @@ async function main() {
     // Lo que asume la empresa no se recobra
     r = await http().patch(`/inability/${other.id}/details`).set(gh).send({ ...details, startDate: '2026-04-01', endDate: '2026-04-02', certificateNumber: undefined, approvedAmount: undefined });
     r = await http().get(`/inability/${other.id}/tracking`).set(gh);
-    check('solo días de la empresa -> NOT_APPLICABLE', r.body.recoveryStatus === 'NOT_APPLICABLE', r.body);
+    check('solo días de la empresa -> Pagada con lo que pagó la empresa',
+      r.body.recoveryStatus === 'PAID' && r.body.companyAmount === 116727 && r.body.owedDays === 0, r.body);
+    r = await http().delete(`/inability/${other.id}/follow-ups/1`).set(gh);
+    check('pagada: no se elimina el historial -> 409', r.status === 409, r.body);
+    r = await http().post(`/inability/${other.id}/certificate`).set(gh).attach('file', content, { filename: 'c.pdf', contentType: 'application/pdf' });
+    check('pagada sin certificado: sí se puede cargar', r.status === 201 && r.body.hasCertificate, r.body);
+    r = await http().post(`/inability/${other.id}/certificate`).set(gh).attach('file', content, { filename: 'd.pdf', contentType: 'application/pdf' });
+    check('pagada: no se reemplaza el certificado -> 409', r.status === 409, r.body);
+    r = await http().delete(`/inability/${other.id}`).set(gh);
+    check('pagada: no se elimina la incapacidad -> 409', r.status === 409, r.body);
 
     // Listados generales sin datos médicos
     r = await http().get(`/inability/${legacy.id}`).set(token('SUPERVISOR'));

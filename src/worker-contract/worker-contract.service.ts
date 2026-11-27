@@ -584,35 +584,6 @@ export class WorkerContractService {
     }
   }
 
-  async remove(id: number, siteId?: number, role?: string, id_worker?: number) {
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        const contract = await tx.workerContract.findUnique({
-          where: { id },
-          include: { worker: { select: { id_site: true } } },
-        });
-        if (
-          !contract ||
-          (id_worker !== undefined && contract.id_worker !== id_worker) ||
-          !this.canAccessSite(contract.worker.id_site, siteId, role)
-        ) {
-          return { status: 404, message: `Worker contract with id ${id} not found` };
-        }
-        const deleted = await tx.workerContract.delete({ where: { id } });
-        await this.syncRetirementDate(tx, contract.id_worker);
-        return deleted;
-      });
-    } catch (error) {
-      // Referenciado por incapacidades: el histórico no se puede borrar
-      if (error.code === 'P2003' || String(error).includes('P2003')) {
-        return {
-          status: 409,
-          message: 'Worker contract is referenced by inabilities and cannot be deleted',
-        };
-      }
-      throw new Error(`Error removing worker contract with id ${id}: ${error}`);
-    }
-  }
 }
 
 export { isError as isContractServiceError };

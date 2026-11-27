@@ -386,29 +386,6 @@ async create(
     return this.handleContract(await this.workerContractService.update(contractId, dto, siteId, role, id));
   }
 
-  @Delete(':id/contracts/:contractId')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
-  @ApiTags('Worker contracts')
-  @ApiOperation({
-    summary: 'Delete worker contract',
-    description: 'Deletes a contract registered by mistake. Contracts referenced by inabilities cannot be deleted. Roles: SUPERADMIN, ADMIN, GH.',
-  })
-  @ApiParam({ name: 'id', type: Number, example: 128, description: 'Worker id' })
-  @ApiParam({ name: 'contractId', type: Number, example: 1 })
-  @ApiResponse({ status: 200, description: 'Contract deleted', type: WorkerContractEntity })
-  @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
-  @ApiResponse({ status: 403, description: 'User role is not allowed' })
-  @ApiResponse({ status: 404, description: 'Contract (of this worker) not found' })
-  @ApiResponse({ status: 409, description: 'Contract is referenced by inabilities' })
-  async removeContract(
-    @Param('id', ParseIntPipe) id: number,
-    @Param('contractId', ParseIntPipe) contractId: number,
-    @CurrentUser('siteId') siteId: number,
-    @CurrentUser('role') role: string,
-  ) {
-    return this.handleContract(await this.workerContractService.remove(contractId, siteId, role, id));
-  }
-
   //   @Get()
   // async findAll(
   //   @CurrentUser('siteId') siteId: number,

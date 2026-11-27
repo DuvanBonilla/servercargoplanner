@@ -423,9 +423,13 @@ export class InabilityService {
         where: { id },
         select: {
           documentPath: true,
+          recoveryStatus: true,
           _count: { select: { extensions: true, followUps: { where: { type: { not: 'DATA_CHANGE' } } } } },
         },
       });
+      if (blockers?.recoveryStatus === 'PAID') {
+        return { status: 409, message: `Inability ${id} is paid and cannot be deleted` };
+      }
       if (blockers?._count.extensions) {
         return { status: 409, message: `Inability ${id} has extensions registered after it: delete them first` };
       }

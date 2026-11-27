@@ -44,13 +44,19 @@ const INCLUDE = {
 
 type Row = Prisma.InabilityGetPayload<{ include: typeof INCLUDE; omit: { extractedData: true } }>;
 
-/** Estado inicial del recobro: si la empresa asume todos los días no hay nada que recobrar */
+/** Estado inicial del recobro: si la empresa asume todos los días, ya quedó pagada al trabajador */
 export function initialRecoveryStatus(row: {
   companyDays: number | null;
   entityDays: number | null;
   pensionFundDays: number | null;
 }): InabilityRecoveryStatus {
-  return row.companyDays !== null && !row.entityDays && !row.pensionFundDays ? 'NOT_APPLICABLE' : 'PENDING';
+  return row.companyDays !== null && !row.entityDays && !row.pensionFundDays ? 'PAID' : 'PENDING';
+}
+
+/** Lo que paga la empresa al trabajador: IBC diario (IBC / 30) por los días a su cargo */
+export function companyAmount(ibc: number | null | undefined, companyDays: number | null | undefined) {
+  if (!ibc || companyDays === null || companyDays === undefined) return null;
+  return Math.round((ibc * companyDays * 100) / 30) / 100;
 }
 
 /** Días que debe pagar la EPS/ARL (o el fondo de pensiones); null si la incapacidad no tiene cálculo */
@@ -97,6 +103,7 @@ export class InabilityTrackingService {
       filingDeadline: isoOrNull(row.filingDeadline),
       recoveryDeadline: isoOrNull(recoveryDeadline),
       approvedAmount,
+      companyAmount: numberOrNull(row.companyAmount),
       hasCertificate: !!documentPath,
       // El radicado cambia si se rechaza y se vuelve a radicar: vale el último
       currentFilingNumber: events.find((f) => f.filingNumber)?.filingNumber ?? row.entityFilingNumber,
@@ -241,6 +248,10 @@ export class InabilityTrackingService {
   async removeFollowUp(id: number, followUpId: number, id_user: number, siteId?: number, role?: string) {
     const row = await this.findAccessible(id, siteId, role);
     if ('message' in row) return row;
+    // Pagada: el historial queda cerrado
+    if (row.recoveryStatus === 'PAID') {
+      return { status: 409, message: 'The inability is paid: its follow-up history cannot be deleted' } as ServiceError;
+    }
 
     const events = await this.prisma.inabilityFollowUp.findMany({
       where: { id_inability: id, type: { not: 'DATA_CHANGE' } },
@@ -276,6 +287,10 @@ export class InabilityTrackingService {
   async replaceCertificate(id: number, file: UploadedCertificate, id_user: number, siteId?: number, role?: string) {
     const row = await this.findAccessible(id, siteId, role);
     if ('message' in row) return row;
+    // Pagada: el certificado ya se radicó; solo se puede cargar si no tenía
+    if (row.recoveryStatus === 'PAID' && row.documentPath) {
+      return { status: 409, message: 'The inability is paid: its certificate cannot be replaced' } as ServiceError;
+    }
     if (!this.storage.isAllowedType(file.mimetype)) {
       return { status: 415, message: `Certificate could not be extracted: unsupported file type ${file.mimetype}` } as ServiceError;
     }

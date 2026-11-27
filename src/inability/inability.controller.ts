@@ -142,13 +142,15 @@ export class InabilityController {
   @ApiTags('Inability tracking')
   @ApiOperation({
     summary: 'Delete latest inability follow-up',
-    description: 'Corrects a typing error: only the latest event can be deleted, the status returns to the previous one and the deletion stays in the history. Roles: SUPERADMIN, ADMIN, GH.',
+    description:
+      'Corrects a typing error: only the latest event can be deleted, the status returns to the previous one and the deletion stays in the history. ' +
+      'The history of a paid inability cannot be deleted. Roles: SUPERADMIN, ADMIN, GH.',
   })
   @ApiResponse({ status: 200, description: 'Inability with its updated tracking' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
   @ApiResponse({ status: 403, description: 'User role is not allowed' })
   @ApiResponse({ status: 404, description: 'Inability or follow-up not found' })
-  @ApiResponse({ status: 409, description: 'It is not the latest follow-up' })
+  @ApiResponse({ status: 409, description: 'It is not the latest follow-up or the inability is paid' })
   async removeFollowUp(
     @Param('id', ParseIntPipe) id: number,
     @Param('followUpId', ParseIntPipe) followUpId: number,
@@ -191,7 +193,9 @@ export class InabilityController {
   @ApiTags('Inability tracking')
   @ApiOperation({
     summary: 'Upload inability certificate',
-    description: 'Uploads or replaces the certificate file without reading it with the AI. Replacing deletes the previous file. Roles: SUPERADMIN, ADMIN, GH.',
+    description:
+      'Uploads or replaces the certificate file without reading it with the AI. Replacing deletes the previous file. ' +
+      'A paid inability keeps its certificate: it can only be uploaded if it had none. Roles: SUPERADMIN, ADMIN, GH.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -206,6 +210,7 @@ export class InabilityController {
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
   @ApiResponse({ status: 403, description: 'User role is not allowed' })
   @ApiResponse({ status: 404, description: 'Inability not found' })
+  @ApiResponse({ status: 409, description: 'The inability is paid and already has a certificate' })
   @ApiResponse({ status: 413, description: 'File exceeds 15 MB' })
   @ApiResponse({ status: 415, description: 'Unsupported file type' })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 15 * 1024 * 1024 } }))

@@ -536,6 +536,8 @@ model Inability {
   recoveryStatus      InabilityRecoveryStatus @default(PENDING)
   /// Valor aprobado por la EPS/ARL en su liquidación
   approvedAmount      Decimal?         @db.Decimal(14, 2)
+  /// Lo que paga la empresa al trabajador: IBC diario x días a cargo de la empresa
+  companyAmount       Decimal?         @db.Decimal(14, 2)
   followUps           InabilityFollowUp[]
 
   @@index([id_worker])
@@ -569,6 +571,17 @@ model InabilityFollowUp {
 
   @@index([id_inability])
   @@index([id_user])
+}
+
+/// Catálogo CIE-10 (código y nombre) para buscar diagnósticos
+model Cie10 {
+  code        String   @id @db.VarChar(10)
+  description String
+  /// Código y nombre en minúsculas y sin tildes, para buscar
+  searchText  String
+  /// Archivo o sitio del que se cargó
+  source      String
+  updateAt    DateTime @default(now()) @updatedAt
 }
 
 model Permission {

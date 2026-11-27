@@ -21,7 +21,7 @@ import {
   normalizeDiagnosis,
 } from '../inability-rules';
 import { CertificateStorageService } from './certificate-storage.service';
-import { initialRecoveryStatus, owedDays, paymentStatus } from './inability-tracking.service';
+import { companyAmount, initialRecoveryStatus, owedDays, paymentStatus } from './inability-tracking.service';
 
 type ServiceError = { status: number; message: string; details?: Record<string, unknown> };
 
@@ -412,6 +412,7 @@ export class InabilityRegistrationService {
             companyDays: calculation.payment.companyDays,
             entityDays: calculation.payment.entityDays,
             pensionFundDays: calculation.payment.pensionFundDays,
+            companyAmount: companyAmount(dto.ibc, calculation.payment.companyDays),
             recoveryStatus: initialRecoveryStatus(calculation.payment),
             approvedAmount: approvedTotal > 0 ? approvedTotal : null,
             filingDeadline: calculation.filingDeadline ? toColombianDateOnly(calculation.filingDeadline) : null,
@@ -534,6 +535,7 @@ export class InabilityRegistrationService {
       companyDays: calculation.payment.companyDays,
       entityDays: calculation.payment.entityDays,
       pensionFundDays: calculation.payment.pensionFundDays,
+      companyAmount: companyAmount(dto.ibc, calculation.payment.companyDays),
       approvedAmount: dto.approvedAmount ?? null,
       filingDeadline: calculation.filingDeadline ? toColombianDateOnly(calculation.filingDeadline) : null,
       observation: dto.observation ?? null,
