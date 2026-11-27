@@ -533,7 +533,9 @@ export class HoursCalculationService {
       group.facturation_unit !== 'HORAS' &&
       group.facturation_unit !== 'JORNAL'
     ) {
-      billingTotal = Number(groupBill.amount || 0) * (group.facturation_tariff || 0);
+      billingTotal =
+        Number(groupBill.amount_bill || groupBill.amount || 0) *
+        (group.facturation_tariff || 0);
     } else {
       billingTotal = (await this.baseCalculationService.calculateHoursByDistribution(
         group,

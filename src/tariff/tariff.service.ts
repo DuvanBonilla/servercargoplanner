@@ -4,12 +4,40 @@ import { UpdateTariffDto } from './dto/update-tariff.dto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ValidationService } from 'src/common/validation/validation.service';
 
+/** Unit of measure whose tariffs ask for agreed hours (same rule as the web tariff form) */
+const AGREED_HOURS_UNIT = 'JORNAL';
+/** Agreed hours stored for any unit that does not ask for them */
+const DEFAULT_AGREED_HOURS = 1;
+/** Holiday factors (paysheet and billing) forced to 1 when the tariff has holiday = NO */
+const HOLIDAY_FACTOR_FIELDS = [
+  'FOD',
+  'FON',
+  'FED',
+  'FEN',
+  'FAC_FOD',
+  'FAC_FON',
+  'FAC_FED',
+  'FAC_FEN',
+] as const;
+const NO_HOLIDAY_FACTOR = 1;
+
 @Injectable()
 export class TariffService {
   constructor(
     private prisma: PrismaService,
     private validation: ValidationService,
   ) {}
+
+  private unitUsesAgreedHours(unitName?: string | null): boolean {
+    return unitName === AGREED_HOURS_UNIT;
+  }
+
+  /** holiday = NO: festive factors do not add any surcharge (all set to 1) */
+  private applyNoHolidayFactors(data: Record<string, any>): void {
+    for (const field of HOLIDAY_FACTOR_FIELDS) {
+      data[field] = NO_HOLIDAY_FACTOR;
+    }
+  }
 
   async create(createTariffDto: CreateTariffDto) {
     try {
@@ -27,6 +55,14 @@ export class TariffService {
       }
       if (validateIds.subtask.code) {
         createTariffDto.code = validateIds.subtask.code;
+      }
+      // Agreed hours only apply to JORNAL; any other unit is saved with 1
+      if (!this.unitUsesAgreedHours(validateIds.unitOfMeasure?.name)) {
+        createTariffDto.agreed_hours = DEFAULT_AGREED_HOURS;
+      }
+      // Holiday = NO: festive factors stay at 1. YES keeps the values as sent.
+      if (createTariffDto.holiday === 'NO') {
+        this.applyNoHolidayFactors(createTariffDto);
       }
       const response = await this.prisma.tariff.create({
         data: {
@@ -160,8 +196,38 @@ export class TariffService {
         dataToUpdate.id_facturation_unit = null;
       }
 
+      // Agreed hours only apply to JORNAL: when the unit or the hours are
+      // edited and the resulting unit is not JORNAL, force the default (1)
+      if (
+        updateTariffDto.id_unidOfMeasure !== undefined ||
+        updateTariffDto.agreed_hours !== undefined
+      ) {
+        const resultingUnitId =
+          updateTariffDto.id_unidOfMeasure ?? validateId['id_unidOfMeasure'];
+        const resultingUnit =
+          resultingUnitId === validateId['id_unidOfMeasure']
+            ? validateId['unitOfMeasure']
+            : await this.prisma.unitOfMeasure.findUnique({
+                where: { id: resultingUnitId },
+                select: { name: true },
+              });
+        if (!this.unitUsesAgreedHours(resultingUnit?.name)) {
+          dataToUpdate.agreed_hours = DEFAULT_AGREED_HOURS;
+        }
+      }
+
+      // Holiday = NO (sent now or already stored): festive factors stay at 1.
+      // YES never rewrites the stored festive factors.
+      const resultingHoliday =
+        updateTariffDto.holiday ?? validateId['holiday'];
+      if (resultingHoliday === 'NO') {
+        this.applyNoHolidayFactors(dataToUpdate);
+      }
+
       // Campos actualizar
       const allowedFields = [
+        'holiday',
+        'holiday_surcharge',
         'code',
         'id_subtask',
         'id_costCenter',
