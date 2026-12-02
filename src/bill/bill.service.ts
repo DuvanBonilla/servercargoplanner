@@ -533,6 +533,55 @@ export class BillService {
   }
 
   /**
+   * Unidades de nómina y facturación de la tarifa para el Excel.
+   * No alternativo: ambas son la unidad de medida. Alternativo: facturación
+   * es id_facturation_unit (si falta, la de nómina).
+   */
+  private resolveExportUnits(tariff: any): {
+    paysheetUnit: string;
+    billingUnit: string;
+  } {
+    const paysheetUnit = tariff?.unitOfMeasure?.name ?? '';
+    const billingUnit =
+      tariff?.alternative_paid_service === 'YES'
+        ? tariff?.facturationUnit?.name ?? paysheetUnit
+        : paysheetUnit;
+    return { paysheetUnit, billingUnit };
+  }
+
+  /**
+   * Cantidad de un lado (nómina o facturación) según SU unidad:
+   * HORAS → total de horas de ese lado, JORNAL → total pago, otra → cantidad.
+   */
+  private resolveExportQuantity(
+    unitName: string,
+    totalHours: number,
+    totalPago: number,
+    quantity: number,
+  ): number {
+    const unit = (unitName || '').toUpperCase();
+    if (unit.includes('HORA')) return totalHours;
+    if (unit.includes('JORNAL')) return totalPago;
+    return quantity;
+  }
+
+  /** Cantidad de facturación: amount_bill en Pago Alternativo, si no amount */
+  private resolveExportBillingAmount(
+    alternativePaidService: string | null | undefined,
+    bill: { amount?: unknown; amount_bill?: unknown },
+  ): number {
+    if (
+      alternativePaidService === 'YES' &&
+      bill.amount_bill !== null &&
+      bill.amount_bill !== undefined
+    ) {
+      const value = Number(bill.amount_bill);
+      if (!Number.isNaN(value)) return value;
+    }
+    return Number(bill.amount) || 0;
+  }
+
+  /**
    * Cantidad de FACTURACIÓN de un grupo con servicio alternativo.
    * `amount` es la cantidad de nómina; `amount_bill` la de facturación.
    * Facturas anteriores (amount_bill NULL) siguen usando `amount` para ambas.
@@ -4369,6 +4418,12 @@ export class BillService {
                           name: true,
                         },
                       },
+                      facturationUnit: {
+                        select: {
+                          id: true,
+                          name: true,
+                        },
+                      },
                     },
                   },
                 },
@@ -4703,11 +4758,13 @@ export class BillService {
       'Sem', //5 - Semana
       'Código Subservicio', //6 - Código Subservicio
       'Servicio', //7 - Nombre de Servicio
-      'Unidad de Medida', //8 - Unidad de medida
+      'Unidad Nómina', //8 - Unidad de medida de nómina
+      'Unidad Facturación', //8b - Unidad de facturación (Pago Alternativo; si no, la misma)
       'Horas Servicio', //9 - Horas de servicio
       'Q Hombres', //10 - Cantidad de hombres
       'Total pago', //11 - Total de pago
-      'Cantidad', //12 - Cantidad
+      'Cantidad Nómina', //12 - Cantidad de nómina
+      'Cantidad Facturación', //12b - Cantidad de facturación (amount_bill en Pago Alternativo)
       'Tarifa Nómina', //13 - Tarifa de nómina
       'Total Nómina', //14 - Total de nómina
       'Tarifa Facturación', //15 - Tarifa de facturación
@@ -4754,10 +4811,12 @@ export class BillService {
       'Subservicio',
       'Código Trabajador',
       'Nombre Trabajador',
-      'Unidad de Medida',
+      'Unidad Nómina',
+      'Unidad Facturación',
       'Q Horas',
       'Unidad de pago',
-      'Cantidad',
+      'Cantidad Nómina',
+      'Cantidad Facturación',
       'Tarifa Nómina',
       'Total Nómina',
       'COMP',
@@ -4811,6 +4870,7 @@ export class BillService {
         number_of_workers: true,
         group_hours: true,
         amount: true,
+        amount_bill: true,
         total_bill: true,
         total_paysheet: true,
         observation: true,
@@ -4944,6 +5004,11 @@ export class BillService {
                         name: true,
                       },
                     },
+                    facturationUnit: {
+                      select: {
+                        name: true,
+                      },
+                    },
                   },
                 },
               },
@@ -5064,6 +5129,13 @@ export class BillService {
       };
     };
 
+    const sumHours = (hours: Record<string, number>) =>
+      Number(
+        Object.values(hours)
+          .reduce((sum, value) => sum + (Number(value) || 0), 0)
+          .toFixed(3),
+      );
+
     let rowIndexData = 0;
     //HOJA DATOS
     const groupCompensatoryMap = new Map<string, number>();
@@ -5087,17 +5159,6 @@ export class BillService {
       let numberOfHours = this.calculateGroupDuration_Datos(firstDetail.operationWorker);
 
       // let  numberOfHours = safeNumber(bill.number_of_hours);
-
-      let cantidad = 0;
-      if (tariff?.alternative_paid_service === 'YES') {
-        cantidad = safeNumber(bill.amount);
-      } else if (unitName.includes('HORA')) {
-        cantidad = safeNumber(bill.number_of_hours) * quantityWorkers;
-      } else if (unitName.includes('JORNAL')) {
-        cantidad = totalPago;
-      } else {
-        cantidad = safeNumber(bill.amount);
-      }
 
       const totalFacturacion = safeNumber(bill.total_bill);
       const totalNomina = safeNumber(bill.total_paysheet);
@@ -5130,6 +5191,23 @@ export class BillService {
         HFED: billHoursDistribution.HFED * quantityWorkers,
         HFEN: billHoursDistribution.HFEN * quantityWorkers,
       };
+
+      // Cantidad Nómina / Cantidad Facturación según la unidad de CADA lado:
+      // HORAS → total de horas de ese lado (N_* o F_*), JORNAL → total pago,
+      // cantidad → amount (nómina) / amount_bill (facturación alternativa).
+      const exportUnits = this.resolveExportUnits(tariff);
+      const cantidad = this.resolveExportQuantity(
+        exportUnits.paysheetUnit,
+        sumHours(totalPaysheetHours),
+        totalPago,
+        safeNumber(bill.amount),
+      );
+      const cantidadFacturacion = this.resolveExportQuantity(
+        exportUnits.billingUnit,
+        sumHours(totalBillHours),
+        totalPago,
+        this.resolveExportBillingAmount(tariff?.alternative_paid_service, bill),
+      );
 
       const mainServiceName = tariff?.subTask?.name || 'Sin servicio';
 
@@ -5184,11 +5262,13 @@ export class BillService {
         bill.week_number ?? '',  //5 - Semana
         Number(tariff?.code ?? ''), //6 Código Subservicio
         mainServiceName, //7 servicio
-        tariff?.unitOfMeasure?.name ?? '', //8 unidad de medida
+        exportUnits.paysheetUnit, //8 Unidad Nómina
+        exportUnits.billingUnit, //8b Unidad Facturación
         numberOfHours,//9 horas servicio
         quantityWorkers, //10 Q Hombres
         Number(totalPago), //11 Total pago
-        cantidad, //12 Cantidad
+        cantidad, //12 Cantidad Nómina
+        cantidadFacturacion, //12b Cantidad Facturación
         safeNumber(tariff?.paysheet_tariff), //13 Tarifa Nómina
         Number(totalNomina), //14 Total Nómina
         safeNumber(tariff?.facturation_tariff), //15 Tarifa Facturación
@@ -5276,6 +5356,35 @@ export class BillService {
         );
         const grupoCode = this.resolveGroupCode(bill.operation, detail.operationWorker?.id_group);
 
+        // Cantidad Nómina / Facturación DEL TRABAJADOR según la unidad de cada lado:
+        // HORAS → total de horas de ese lado (N_* / F_* de esta fila); cualquier
+        // otra unidad → su parte del grupo ("Unidad de pago" en la web = pay_rate).
+        // En facturación alternativa la parte sale de amount_bill repartido por
+        // pay_unit (ej. 651 contenedores / 11 trabajadores = 59.182 cada uno).
+        const rtdUnits = this.resolveExportUnits(tariff);
+        const { billHoursDistribution: rtdBillHours, paysheetHoursDistribution: rtdPaysheetHours } =
+          mapHoursDistribution(bill);
+        const payRate = Number(detail.pay_rate ?? 0);
+        const rtdCantidadNomina = rtdUnits.paysheetUnit.toUpperCase().includes('HORA')
+          ? sumHours(rtdPaysheetHours)
+          : payRate;
+        let rtdCantidadFacturacion = payRate;
+        if (rtdUnits.billingUnit.toUpperCase().includes('HORA')) {
+          rtdCantidadFacturacion = sumHours(rtdBillHours);
+        } else if (
+          tariff.alternative_paid_service === 'YES' &&
+          bill.amount_bill !== null &&
+          bill.amount_bill !== undefined &&
+          totalPago > 0
+        ) {
+          rtdCantidadFacturacion = Number(
+            (
+              (Number(bill.amount_bill) * Number(detail.pay_unit || 0)) /
+              totalPago
+            ).toFixed(3),
+          );
+        }
+
         const rowRTD = worksheetRTD.addRow([
           bill.id_operation ?? '', // 1 - Código
           grupoCode, // 2 - Grupo
@@ -5286,10 +5395,12 @@ export class BillService {
           mainServiceName, //7- Subservicio
           worker.payroll_code ?? '', //8- Código Trabajador
           worker.name ?? '', //9- Nombre de Trabajador
-          tariff.unitOfMeasure?.name ?? '', //10- Unidad de Medida
+          rtdUnits.paysheetUnit, //10- Unidad Nómina
+          rtdUnits.billingUnit, //10b- Unidad Facturación
           this.calculateQHoras(detail, bill), // 11- Q Horas
           Number(detail.pay_unit), //12- Unidad de pago
-          Number(detail.pay_rate ?? 0), //13- Cantidad
+          rtdCantidadNomina, //13- Cantidad Nómina
+          rtdCantidadFacturacion, //13b- Cantidad Facturación
           Number(tariff.paysheet_tariff ?? 0),//14- Tarifa Nómina
           Number(detail.total_paysheet ?? 0), //15- Total Nómina
 
@@ -5556,7 +5667,7 @@ export class BillService {
         cell.numFmt = '0';
       }
       //DECENA DE MIL 12331,55 QUEDA 12.331,55
-      else if (header === 'Cantidad') {
+      else if (header === 'Cantidad Nómina' || header === 'Cantidad Facturación') {
         cell.numFmt = '#,##0.00';
       }
 
