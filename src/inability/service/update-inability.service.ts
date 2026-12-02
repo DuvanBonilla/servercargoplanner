@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { workersWithOpenMedicalAttention } from 'src/common/utils/medical-attention.utils';
 import { getColombianDateTime, getColombianEndOfDay, getColombianStartOfDay, getColombianTimeString } from 'src/common/utils/dateColombia';
 
 @Injectable()
@@ -69,14 +70,18 @@ export class UpdateInabilityService {
     const workerIds = Array.from(new Set(expiredWorkerIds));
 
     if (workerIds.length > 0) {
-      await this.prisma.worker.updateMany({
-        where: { id: { in: workerIds }, status: 'DISABLE' },
-        data: {
-          status: 'AVALIABLE',
-          dateDisableStart: null,
-          dateDisableEnd: null,
-        },
-      });
+      // Con gestión de atención médica abierta quedan en MEDICAL_ATTENTION, no disponibles
+      const openCases = await workersWithOpenMedicalAttention(this.prisma, workerIds);
+      for (const [ids, status] of [
+        [workerIds.filter((id) => !openCases.has(id)), 'AVALIABLE'],
+        [workerIds.filter((id) => openCases.has(id)), 'MEDICAL_ATTENTION'],
+      ] as const) {
+        if (!ids.length) continue;
+        await this.prisma.worker.updateMany({
+          where: { id: { in: ids }, status: 'DISABLE' },
+          data: { status, dateDisableStart: null, dateDisableEnd: null },
+        });
+      }
       this.logger.log(`✔️ Updated ${workerIds.length} workers to AVALIABLE due to expired inabilities`);
     } else {
       this.logger.log(`ℹ️ No expired inabilities found`);

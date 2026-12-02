@@ -132,14 +132,21 @@ async function main() {
     const failed = await prisma.inabilityFollowUp.count({ where: { id_inability: legacy.id, type: { not: 'DATA_CHANGE' } } });
     check('los intentos fallidos no crean eventos', failed === 0, failed);
 
+    r = await http().get(`${url}/tracking`).set(gh);
+    check('sin seguimiento se puede eliminar', r.body.canDelete === true && r.body.deleteBlocker === null, r.body.deleteBlocker);
     r = await post({ type: 'FILING', eventDate: '2026-03-10', filingNumber: 'RAD-1', nail: 'NAIL-1' });
     check('radicar -> FILED con radicado y NAIL', r.status === 201 && r.body.recoveryStatus === 'FILED' && r.body.currentFilingNumber === 'RAD-1' && r.body.currentNail === 'NAIL-1', r.body);
+    check('con seguimiento ya no se puede eliminar (no se muestra el botón)', r.body.canDelete === false && r.body.deleteBlocker === 'HAS_FOLLOW_UPS', r.body.deleteBlocker);
     r = await post({ type: 'REJECTION', eventDate: '2026-03-20', description: 'Falta soporte' });
     check('rechazo -> REJECTED', r.body.recoveryStatus === 'REJECTED', r.body);
     r = await post({ type: 'FILING', eventDate: '2026-03-25', filingNumber: 'RAD-2' });
     check('nueva radicación: vale el último radicado y se conserva el NAIL', r.body.currentFilingNumber === 'RAD-2' && r.body.currentNail === 'NAIL-1', r.body);
     r = await post({ type: 'PQR', eventDate: '2026-04-20', pqrNumber: 'PQR-1' });
     check('PQR -> IN_RECOVERY', r.body.recoveryStatus === 'IN_RECOVERY' && r.body.lastPqrNumber === 'PQR-1', r.body);
+    r = await post({ type: 'NOTE', eventDate: '2026-04-22' });
+    check('nota sin NAIL ni detalle -> 400', r.status === 400, r.body);
+    r = await post({ type: 'NOTE', eventDate: '2026-04-22', nail: 'NAIL-2' });
+    check('el NAIL llega después: se registra solo con una nota y queda vigente', r.status === 201 && r.body.currentNail === 'NAIL-2' && r.body.recoveryStatus === 'IN_RECOVERY', r.body);
     r = await post({ type: 'PAYMENT', eventDate: '2026-05-01', amount: 150000.5, days: 2, recoveryStatus: 'PAID' });
     check('pago de 2 de 3 días -> el sistema lo deja parcial aunque se envíe PAID',
       r.body.recoveryStatus === 'PARTIALLY_PAID' && r.body.paidAmount === 150000.5 && r.body.pendingAmount === 49999.5 && r.body.paidDays === 2 && r.body.owedDays === 3, r.body);
@@ -148,15 +155,27 @@ async function main() {
     r = await http().patch(`${url}/details`).set(gh).send({ ...details, approvedAmount: 300000 });
     r = await http().get(`${url}/tracking`).set(gh);
     check('subir el valor aprobado después del pago -> vuelve a parcial', r.body.recoveryStatus === 'PARTIALLY_PAID' && r.body.pendingAmount === 100000, r.body);
+    r = await post({ type: 'PAYMENT', eventDate: '2026-05-12', amount: 1000, days: 1 });
+    check('no se pagan más días de los que debe la entidad (3 de 3 ya pagados) -> 400',
+      r.status === 400 && /cannot exceed the days owed by the entity: 3 owed, 3 already paid/.test(r.body.message), r.body);
 
-    const first = r.body.followUps.find((f: any) => f.type === 'FILING');
-    r = await http().delete(`${url}/follow-ups/${first.id}`).set(gh);
-    check('solo se elimina el último evento -> 409', r.status === 409, r.body);
-    const last = (await http().get(`${url}/tracking`).set(gh)).body.followUps.find((f: any) => f.type === 'PAYMENT');
-    r = await http().delete(`${url}/follow-ups/${last.id}`).set(gh);
-    check('eliminar el último: vuelve al estado anterior y deja constancia',
-      r.status === 200 && r.body.recoveryStatus === 'PARTIALLY_PAID' && r.body.paidAmount === 150000.5 &&
-      r.body.followUps.some((f: any) => f.type === 'DATA_CHANGE' && f.description.startsWith('deleted:PAYMENT')), r.body);
+    // El historial no se borra: se anula
+    const first = r.body.followUps?.find?.((f: any) => f.type === 'FILING') ?? (await http().get(`${url}/tracking`).set(gh)).body.followUps.find((f: any) => f.type === 'FILING');
+    const payment = (await http().get(`${url}/tracking`).set(gh)).body.followUps.find((f: any) => f.type === 'PAYMENT');
+    r = await http().delete(`${url}/follow-ups/${payment.id}`).set(gh);
+    check('ya no existe la eliminación del historial', r.status === 404, r.status);
+    r = await http().patch(`${url}/follow-ups/${first.id}/void`).set(gh).send({ reason: 'Radicado mal digitado' });
+    check('solo se anula el último registro vigente -> 409', r.status === 409, r.body);
+    r = await http().patch(`${url}/follow-ups/${payment.id}/void`).set(gh).send({ reason: 'x' });
+    check('anular sin motivo -> 400', r.status === 400, r.body);
+    r = await http().patch(`${url}/follow-ups/${payment.id}/void`).set(gh).send({ reason: 'Se digitó en la incapacidad equivocada' });
+    const voided = r.body.followUps?.find((f: any) => f.id === payment.id);
+    check('anular el último pago: sigue en el historial, deja de contar y vuelve al estado anterior',
+      r.status === 200 && r.body.recoveryStatus === 'PARTIALLY_PAID' && r.body.paidAmount === 150000.5 && r.body.paidDays === 2 &&
+        !!voided?.voidedAt && voided.voidReason === 'Se digitó en la incapacidad equivocada' && !!voided.voidedBy?.name &&
+        r.body.followUps.some((f: any) => f.type === 'DATA_CHANGE' && f.description.startsWith('voided:PAYMENT')), r.body);
+    r = await http().patch(`${url}/follow-ups/${payment.id}/void`).set(gh).send({ reason: 'Otra vez' });
+    check('anular dos veces -> 409', r.status === 409, r.body);
 
     r = await http().delete(url).set(gh);
     check('con seguimiento no se elimina -> 409', r.status === 409, r.body);
@@ -183,8 +202,17 @@ async function main() {
     r = await http().get(`/inability/${other.id}/tracking`).set(gh);
     check('solo días de la empresa -> Pagada con lo que pagó la empresa',
       r.body.recoveryStatus === 'PAID' && r.body.companyAmount === 116727 && r.body.owedDays === 0, r.body);
-    r = await http().delete(`/inability/${other.id}/follow-ups/1`).set(gh);
-    check('pagada: no se elimina el historial -> 409', r.status === 409, r.body);
+    // Se le pagó la labor y no la incapacidad: el valor real reemplaza al calculado; sin EPS no hay valor aprobado de la entidad
+    r = await http().patch(`/inability/${other.id}/details`).set(gh)
+      .send({ ...details, startDate: '2026-04-01', endDate: '2026-04-02', certificateNumber: undefined, approvedAmount: 999, companyApprovedAmount: 140500 });
+    r = await http().get(`/inability/${other.id}/tracking`).set(gh);
+    check('valor aprobado por la empresa: lo que realmente recibió el trabajador',
+      r.body.companyAmount === 116727 && r.body.companyApprovedAmount === 140500 && r.body.workerPaidAmount === 140500, r.body);
+    check('la empresa asume todo: no se guarda valor aprobado de la EPS/ARL', r.body.approvedAmount === null, r.body.approvedAmount);
+    r = await http().post(`/inability/${other.id}/follow-ups`).set(gh).send({ type: 'FILING', eventDate: '2026-04-03', filingNumber: 'RAD-X' });
+    check('la empresa asume todo: sí se radica y sigue Pagada', r.status === 201 && r.body.recoveryStatus === 'PAID' && r.body.currentFilingNumber === 'RAD-X', r.body);
+    r = await http().post(`/inability/${other.id}/follow-ups`).set(gh).send({ type: 'PAYMENT', eventDate: '2026-04-03', amount: 116727, days: 2 });
+    check('la empresa asume todo: no se registra pago de la EPS -> 400', r.status === 400 && /owes nothing/.test(r.body.message), r.body);
     r = await http().post(`/inability/${other.id}/certificate`).set(gh).attach('file', content, { filename: 'c.pdf', contentType: 'application/pdf' });
     check('pagada sin certificado: sí se puede cargar', r.status === 201 && r.body.hasCertificate, r.body);
     r = await http().post(`/inability/${other.id}/certificate`).set(gh).attach('file', content, { filename: 'd.pdf', contentType: 'application/pdf' });

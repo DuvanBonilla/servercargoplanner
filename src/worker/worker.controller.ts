@@ -196,7 +196,7 @@ async create(
     description:
       'Returns the termination date for a contractType so the user can confirm it before registering the contract. ' +
       'A fixed-term contract that reaches its stipulated expiry is renewed automatically, so the termination date is set before it: ' +
-      'FIXED_13_WEEKS = start + 13 weeks - 1 day - 2 days, FIXED_3_MONTHS = start + 3 months - 1 day - 1 day, ' +
+      'FIXED_13_WEEKS = start + 13 weeks - 1 day - 2 days, FIXED_3_MONTHS_RENEWABLE = start + 12 months - 1 day - 1 day (4 periods of 3 months), ' +
       'FIXED_1_YEAR = start + 1 year - 1 day - 2 days, ' +
       'OBRA_LABOR = `stipulatedEndDate` - 2 days (maximum 1 year), APPRENTICESHIP = start + `months` (6 by default, up to 12) - 1 day. ' +
       'INDEFINITE has no end date.',
@@ -262,7 +262,7 @@ async create(
     summary: 'Create worker contract',
     description:
       'Registers a contract of the worker with a company. endDate is the termination date (see GET /worker/contracts/end-date); ' +
-      'if omitted, the calculated one is used (FIXED_13_WEEKS, FIXED_3_MONTHS, APPRENTICESHIP). ' +
+      'if omitted, the calculated one is used (FIXED_13_WEEKS, FIXED_3_MONTHS_RENEWABLE, APPRENTICESHIP). ' +
       'OBRA_LABOR requires endDate (maximum 1 year) and INDEFINITE does not accept it. It cannot overlap another contract of the same worker: close the current one first by setting its endDate. ' +
       'It never reactivates the worker: a DEACTIVATED worker only accepts finished contracts (endDate before today and not after its retirement date). ' +
       'The dateRetierment of the worker is synced with the endDate of the latest contract. Roles: SUPERADMIN, ADMIN, GH.',

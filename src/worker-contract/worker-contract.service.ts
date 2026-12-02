@@ -11,9 +11,11 @@ import {
 import {
   CONTRACT_RULES,
   calculateEndDate,
+  contractPeriods,
   maxEndDate,
   minEndDate,
   RELOCATION_TYPES,
+  RENEWABLE_TYPE,
   STIPULATED_END_TYPES,
   stipulatedEndDate,
 } from './contract-rules';
@@ -62,6 +64,10 @@ const CONTRACT_INCLUDE = {
       nit: true,
       arl: { select: { id: true, name: true } },
     },
+  },
+  periods: {
+    orderBy: { number: 'asc' },
+    include: { noticeUser: { select: { id: true, name: true } } },
   },
 } satisfies Prisma.WorkerContractInclude;
 
@@ -264,12 +270,53 @@ export class WorkerContractService {
 
   /** Guarda un contrato ya validado con prepare() y sincroniza el trabajador */
   async createPrepared(tx: Db, id_worker: number, data: PreparedContract, id_user: number) {
-    const contract = await tx.workerContract.create({
-      data: { ...data, id_worker, id_user },
-      include: CONTRACT_INCLUDE,
-    });
+    const created = await tx.workerContract.create({ data: { ...data, id_worker, id_user } });
+    await this.syncPeriods(tx, created.id);
     await this.syncRetirementDate(tx, id_worker);
-    return contract;
+    return tx.workerContract.findUniqueOrThrow({ where: { id: created.id }, include: CONTRACT_INCLUDE });
+  }
+
+  /**
+   * Periodos de 3 meses del contrato prorrogable, según sus fechas actuales. Se llama cada vez que
+   * cambian el inicio, la terminación o la modalidad. Si el contrato termina antes del año, el periodo
+   * en curso termina ese día y los siguientes quedan cancelados (ya no se avisa); si se vuelve a
+   * extender, se reactivan. Un periodo con carta registrada nunca se borra. Sin INSERT innecesarios
+   * (no se usa upsert) para no consumir ids.
+   */
+  async syncPeriods(tx: Db, id_contract: number) {
+    const contract = await tx.workerContract.findUnique({
+      where: { id: id_contract },
+      select: { startDate: true, endDate: true, contractType: true, isLegacy: true, periods: true },
+    });
+    if (!contract) return;
+    const existing = new Map(contract.periods.map((p) => [p.number, p]));
+    const applies = contract.contractType === RENEWABLE_TYPE && !contract.isLegacy && !!contract.startDate;
+    if (!applies) {
+      // Cambió de modalidad: se quitan los periodos sin carta; los que tienen carta quedan cancelados
+      await tx.contractPeriod.deleteMany({ where: { id_contract, documentPath: null } });
+      await tx.contractPeriod.updateMany({ where: { id_contract, cancelledAt: null }, data: { cancelledAt: new Date() } });
+      return;
+    }
+    for (const plan of contractPeriods(contract.startDate!, contract.endDate)) {
+      const current = existing.get(plan.number);
+      const sameDates =
+        current &&
+        current.startDate.getTime() === plan.startDate.getTime() &&
+        current.endDate.getTime() === plan.endDate.getTime() &&
+        current.noticeDate.getTime() === plan.noticeDate.getTime();
+      const data = {
+        startDate: plan.startDate,
+        endDate: plan.endDate,
+        noticeDate: plan.noticeDate,
+        cancelledAt: plan.cancelled ? (current?.cancelledAt ?? new Date()) : null,
+        // Si cambia la fecha del aviso, se vuelve a avisar (salvo que ya tenga la carta)
+        ...(current && !sameDates && !current.documentPath ? { alertedAt: null } : {}),
+      };
+      if (!current) await tx.contractPeriod.create({ data: { id_contract, number: plan.number, ...data } });
+      else if (!sameDates || !!current.cancelledAt !== plan.cancelled) {
+        await tx.contractPeriod.update({ where: { id: current.id }, data });
+      }
+    }
   }
 
   /**
@@ -349,6 +396,7 @@ export class WorkerContractService {
       };
     }
     await tx.workerContract.update({ where: { id: target.id }, data: { endDate: date } });
+    await this.syncPeriods(tx, target.id);
     return null;
   }
 
@@ -564,7 +612,7 @@ export class WorkerContractService {
         const overlap = await this.findOverlap(tx, contract.id_worker, start, end, id);
         if (overlap) return this.overlapError(overlap);
 
-        const updated = await tx.workerContract.update({
+        await tx.workerContract.update({
           where: { id },
           data: {
             id_company: dto.id_company,
@@ -574,10 +622,10 @@ export class WorkerContractService {
             contractType: dto.contractType,
             isRelocated: dto.isRelocated,
           },
-          include: CONTRACT_INCLUDE,
         });
+        await this.syncPeriods(tx, id);
         await this.syncRetirementDate(tx, contract.id_worker);
-        return updated;
+        return tx.workerContract.findUniqueOrThrow({ where: { id }, include: CONTRACT_INCLUDE });
       });
     } catch (error) {
       throw new Error(`Error updating worker contract with id ${id}: ${error}`);

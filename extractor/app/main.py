@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
-from app.extract import FORMATS, extract
+from app.extract import FORMATS, check, extract
 from app.schema import ExtractionResult
 
 def _load_env_file(path: Path) -> None:
@@ -48,6 +48,31 @@ def health():
     return {"status": "ok", "formats": [m.FORMAT for m in FORMATS], "ai": vision.enabled(), "model": vision.model_name() if vision.enabled() else None}
 
 
+async def _read_upload(file: UploadFile) -> bytes:
+    if file.content_type not in ALLOWED_TYPES:
+        raise HTTPException(status_code=415, detail=f"Unsupported file type {file.content_type}")
+    data = await file.read()
+    if len(data) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds 15 MB")
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty file")
+    return data
+
+
+@app.post("/check")
+async def check_certificate(
+    file: UploadFile = File(..., description="Document to verify (PDF or image)"),
+    x_api_key: str | None = Header(None),
+):
+    """Solo dice si el archivo es una incapacidad (OCR local, nunca IA): para adjuntarlo y llenar a mano."""
+    _check_key(x_api_key)
+    data = await _read_upload(file)
+    try:
+        return await run_in_threadpool(check, data, file.filename or "")
+    except Exception as error:
+        raise HTTPException(status_code=422, detail=f"Could not read the document: {error}") from error
+
+
 @app.post("/extract", response_model=ExtractionResult)
 async def extract_certificate(
     file: UploadFile = File(..., description="Scanned or digital certificate (PDF or image)"),
@@ -57,13 +82,7 @@ async def extract_certificate(
     x_api_key: str | None = Header(None),
 ):
     _check_key(x_api_key)
-    if file.content_type not in ALLOWED_TYPES:
-        raise HTTPException(status_code=415, detail=f"Unsupported file type {file.content_type}")
-    data = await file.read()
-    if len(data) > MAX_FILE_BYTES:
-        raise HTTPException(status_code=413, detail="File exceeds 15 MB")
-    if not data:
-        raise HTTPException(status_code=400, detail="Empty file")
+    data = await _read_upload(file)
     if engine not in (None, "", "local", "openai"):
         raise HTTPException(status_code=400, detail="engine must be 'local' or 'openai'")
     try:

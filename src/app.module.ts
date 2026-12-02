@@ -49,6 +49,8 @@ import { CompanyModule } from './company/company.module';
 import { WorkerContractModule } from './worker-contract/worker-contract.module';
 import { MinimumWageModule } from './minimum-wage/minimum-wage.module';
 import { Cie10Module } from './cie10/cie10.module';
+import { NotificationModule } from './notification/notification.module';
+import { MedicalAttentionModule } from './medical-attention/medical-attention.module';
 import { AiUsageModule } from './ai-usage/ai-usage.module';
 import { AppLogModule } from './app-log/app-log.module';
 
@@ -96,6 +98,8 @@ import { AppLogModule } from './app-log/app-log.module';
     WorkerContractModule,
     MinimumWageModule,
     Cie10Module,
+    NotificationModule,
+    MedicalAttentionModule,
     AiUsageModule,
     AppLogModule,
   ],

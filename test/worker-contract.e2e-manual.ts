@@ -40,7 +40,7 @@ async function main() {
 
   const prisma = app.get(PrismaService);
   const service = app.get(WorkerContractService);
-  const tables = ['Worker', 'WorkerContract', 'Company'];
+  const tables = ['Worker', 'WorkerContract', 'Company', 'ContractPeriod'];
   const before = Object.fromEntries(await Promise.all(tables.map(async (t) => [t, await seq(prisma, t)])));
 
   const user = await prisma.user.findFirst({ where: { status: 'ACTIVE' }, orderBy: { id: 'asc' } });
@@ -87,11 +87,11 @@ async function main() {
     let r = await endDate('contractType=FIXED_13_WEEKS&startDate=2026-07-01');
     check('13 semanas: vence 2026-09-29, termina 2026-09-27 (2 días antes)',
       r.body.stipulatedEndDate === '2026-09-29' && r.body.suggestedEndDate === '2026-09-27' && r.body.terminationDaysBefore === 2, r.body);
-    r = await endDate('contractType=FIXED_3_MONTHS&startDate=2026-07-01');
-    check('3 meses: vence 2026-09-30, termina 2026-09-29 (1 día antes)',
-      r.body.stipulatedEndDate === '2026-09-30' && r.body.suggestedEndDate === '2026-09-29' && r.body.terminationDaysBefore === 1, r.body);
-    r = await endDate('contractType=FIXED_3_MONTHS&startDate=2026-01-31');
-    check('3 meses desde 31-ene: vence 30-abr, termina 29-abr', r.body.suggestedEndDate === '2026-04-29', r.body);
+    r = await endDate('contractType=FIXED_3_MONTHS_RENEWABLE&startDate=2026-07-01');
+    check('3 meses prorrogable (1 año): vence 2027-06-30, termina 2027-06-29 (1 día antes)',
+      r.body.stipulatedEndDate === '2027-06-30' && r.body.suggestedEndDate === '2027-06-29' && r.body.terminationDaysBefore === 1, r.body);
+    r = await endDate('contractType=FIXED_3_MONTHS_RENEWABLE&startDate=2026-01-31');
+    check('3 meses prorrogable desde 31-ene: vence 2027-01-30, termina 2027-01-29', r.body.suggestedEndDate === '2027-01-29', r.body);
     r = await endDate('contractType=APPRENTICESHIP&startDate=2026-07-01');
     check('aprendizaje por defecto 6 meses -> 2026-12-31 (máx 2027-06-30)', r.body.suggestedEndDate === '2026-12-31' && r.body.maxEndDate === '2027-06-30', r.body);
     r = await endDate('contractType=APPRENTICESHIP&startDate=2026-07-01&months=12');
@@ -111,7 +111,7 @@ async function main() {
     check('1 año no acepta vencimiento estipulado -> 400', r.status === 400, r.body);
     r = await endDate('contractType=INDEFINITE&startDate=2026-07-01');
     check('indefinido: sin fecha de terminación', r.body.suggestedEndDate === null && r.body.endDateRequired === false, r.body);
-    r = await endDate('contractType=FIXED_3_MONTHS&startDate=2026-07-01&months=6');
+    r = await endDate('contractType=FIXED_3_MONTHS_RENEWABLE&startDate=2026-07-01&months=6');
     check('months en otra modalidad -> 400', r.status === 400, r.body);
 
     // ── Validaciones de registro ──
@@ -151,8 +151,8 @@ async function main() {
     r = await http().post(url(worker.id)).set(gh).send(body({ contractType: 'FIXED_13_WEEKS', startDate: '2026-07-01', endDate: undefined }));
     check('13 semanas sin endDate usa la terminación calculada (2026-09-27)', r.status === 201 && day(r.body.endDate) === '2026-09-27', r.body);
     const c2 = r.body;
-    r = await http().post(url(worker.id)).set(gh).send(body({ contractType: 'FIXED_3_MONTHS', startDate: '2026-12-01', endDate: '2027-02-28' }));
-    check('3 meses terminando el día del vencimiento (se renovaría solo) -> 400', r.status === 400, r.body);
+    r = await http().post(url(worker.id)).set(gh).send(body({ contractType: 'FIXED_3_MONTHS_RENEWABLE', startDate: '2026-12-01', endDate: '2027-11-30' }));
+    check('3 meses prorrogable terminando el día del vencimiento del año (se renovaría solo) -> 400', r.status === 400, r.body);
 
     r = await http().get(url(worker.id)).set(reception);
     check('historial ordenado (más reciente primero)', r.status === 200 && r.body[0]?.id === c2.id && r.body[1]?.id === c1.id, r.body);
@@ -237,8 +237,8 @@ async function main() {
     check('GH extiende el aprendizaje más allá de 1 año -> 200', r.status === 200 && day(r.body.endDate) === '2027-09-30', r.body);
 
     // ── Alertas por modalidad ──
-    await http().post(url(alert1.id)).set(gh).send(body({ contractType: 'FIXED_3_MONTHS', startDate: iso(-60), endDate: iso(1) }));
-    await http().post(url(alert2.id)).set(gh).send(body({ contractType: 'FIXED_3_MONTHS', startDate: iso(-60), endDate: iso(2) }));
+    await http().post(url(alert1.id)).set(gh).send(body({ contractType: 'FIXED_3_MONTHS_RENEWABLE', startDate: iso(-60), endDate: iso(1) }));
+    await http().post(url(alert2.id)).set(gh).send(body({ contractType: 'FIXED_3_MONTHS_RENEWABLE', startDate: iso(-60), endDate: iso(2) }));
     await http().post(url(alert3.id)).set(gh).send(body({ contractType: 'OBRA_LABOR', startDate: iso(-60), endDate: iso(2) }));
     r = await http().get('/worker/contracts/expiring').set(gh);
     const alertWorkers = Array.isArray(r.body) ? r.body.map((c) => c.id_worker) : [];
@@ -300,13 +300,13 @@ async function main() {
     check('crear trabajador sin contrato -> 400', r.status === 400, r.body);
     r = await http().post('/worker').set(superadmin).send(newWorker({ contract: body({ endDate: '2027-06-30' }) }));
     check('crear trabajador con contrato inválido -> 400 sin consumir ids', r.status === 400 && (await seq(prisma, 'Worker')) === sWorker && (await seq(prisma, 'WorkerContract')) === s, r.body);
-    r = await http().post('/worker').set(superadmin).send(newWorker({ contract: body({ contractType: 'FIXED_3_MONTHS', startDate: iso(0), endDate: undefined }) }));
-    check('crear trabajador con contrato -> 201 con su contrato', r.status === 201 && r.body.contract?.contractType === 'FIXED_3_MONTHS' && r.body.contract?.id_worker === r.body.id, r.body);
+    r = await http().post('/worker').set(superadmin).send(newWorker({ contract: body({ contractType: 'FIXED_3_MONTHS_RENEWABLE', startDate: iso(0), endDate: undefined }) }));
+    check('crear trabajador con contrato -> 201 con su contrato', r.status === 201 && r.body.contract?.contractType === 'FIXED_3_MONTHS_RENEWABLE' && r.body.contract?.id_worker === r.body.id, r.body);
     if (r.body?.id) testWorkerIds.push(r.body.id);
 
     // ── Swagger ──
     const doc = SwaggerModule.createDocument(app, new DocumentBuilder().addBearerAuth({ type: 'http', scheme: 'bearer' }, 'access-token').build());
-    const paths = Object.keys(doc.paths).filter((p) => p.includes('contracts'));
+    const paths = Object.keys(doc.paths).filter((p) => p.startsWith('/worker/') && p.includes('contracts'));
     const ops = paths.flatMap((p) => Object.values(doc.paths[p]) as any[]);
     check(`swagger: ${ops.length} operaciones de contratos en /worker con tag, bearer y summary`,
       ops.length === 7 && paths.every((p) => p.startsWith('/worker/')) &&

@@ -8,6 +8,7 @@ import { FilterPermissionDto } from './dto/filter-permission.dto';
 import { getColombianDateTime } from 'src/common/utils/dateColombia';
 import { isPermissionActive } from 'src/common/utils/permission.utils';
 import { isInabilityActive } from 'src/common/utils/inability.utils';
+import { idleWorkerStatus } from 'src/common/utils/medical-attention.utils';
 
 @Injectable()
 export class PermissionService {
@@ -61,7 +62,8 @@ export class PermissionService {
     return this.prisma.worker.update({
       where: { id: workerId },
       data: {
-        status: 'AVALIABLE',
+        // Con gestión de atención médica abierta sigue sin poder asignarse
+        status: await idleWorkerStatus(this.prisma, workerId),
         dateDisableStart: null,
         dateDisableEnd: null,
       },

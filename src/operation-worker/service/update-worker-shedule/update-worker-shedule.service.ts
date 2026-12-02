@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, HttpException, Injectable } from '@nestjs/common';
 import { ValidationTaskAndSubtaskService } from 'src/common/validation/services/validation-task-and-subtask/validation-task-and-subtask.service';
 import { ValidationService } from 'src/common/validation/validation.service';
 import { WorkerScheduleDto } from 'src/operation-worker/dto/worker-schedule.dto';
@@ -174,6 +174,7 @@ export class UpdateWorkerSheduleService {
             observation: observation || null,
           }));
 
+          await this.ensureAssignable(workerIds);
           await this.prisma.operation_Worker.createMany({
             data: newWorkerRecords,
           });
@@ -238,6 +239,7 @@ export class UpdateWorkerSheduleService {
               id_subtask: groupConfig.id_subtask,
             }));
 
+            await this.ensureAssignable(newWorkerIds);
             await this.prisma.operation_Worker.createMany({
               data: newWorkerRecords,
             });
@@ -342,7 +344,22 @@ export class UpdateWorkerSheduleService {
       return result;
     } catch (error) {
       console.error('[UpdateWorkerSheduleService] ERROR:', error);
+      if (error instanceof HttpException) throw error;
       throw new Error((error as Error).message);
+    }
+  }
+
+  /** Trabajadores en gestión de atención médica no se pueden agregar a una operación */
+  private async ensureAssignable(workerIds: number[]) {
+    if (!workerIds.length) return;
+    const blocked = await this.prisma.worker.findMany({
+      where: { id: { in: workerIds }, status: 'MEDICAL_ATTENTION' },
+      select: { id: true, name: true },
+    });
+    if (blocked.length) {
+      throw new ConflictException(
+        `Workers in medical attention cannot be assigned: ${blocked.map((w) => `${w.name} (${w.id})`).join(', ')}`,
+      );
     }
   }
 }

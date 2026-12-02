@@ -78,7 +78,7 @@ export class ContractEndDateEntity {
   })
   suggestedEndDate: string | null;
 
-  @ApiProperty({ example: 2, description: 'Days before the stipulated expiry the contract is terminated (OBRA_LABOR, FIXED_13_WEEKS and FIXED_1_YEAR: 2, FIXED_3_MONTHS: 1)' })
+  @ApiProperty({ example: 2, description: 'Days before the stipulated expiry the contract is terminated (OBRA_LABOR, FIXED_13_WEEKS and FIXED_1_YEAR: 2, FIXED_3_MONTHS_RENEWABLE: 1)' })
   terminationDaysBefore: number;
 
   @ApiProperty({ example: null, nullable: true, description: 'Minimum allowed termination date (APPRENTICESHIP)' })

@@ -78,13 +78,13 @@ export class InabilityController {
 
   @Get('tracking')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability tracking')
   @ApiOperation({
     summary: 'List inabilities with recovery tracking',
     description:
       'Inabilities of the site with their certificate data, who pays, deadlines, recovery status, current filing number, amounts paid and follow-up history. ' +
-      'Roles: SUPERADMIN, ADMIN, GH.',
+      'Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiResponse({ status: 200, description: 'Inabilities, most recent first' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
@@ -95,9 +95,9 @@ export class InabilityController {
 
   @Get(':id/tracking')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability tracking')
-  @ApiOperation({ summary: 'Get inability tracking', description: 'One inability with its recovery tracking and history. Roles: SUPERADMIN, ADMIN, GH.' })
+  @ApiOperation({ summary: 'Get inability tracking', description: 'One inability with its recovery tracking and history. Roles: SUPERADMIN, ADMIN, GH, NOMINA.' })
   @ApiResponse({ status: 200, description: 'Inability with its tracking' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
   @ApiResponse({ status: 403, description: 'User role is not allowed' })
@@ -112,14 +112,14 @@ export class InabilityController {
 
   @Post(':id/follow-ups')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability tracking')
   @ApiOperation({
     summary: 'Add inability follow-up',
     description:
       'Records a filing, PQR, payment, rejection or note and updates the recovery status: FILING = FILED, PQR = IN_RECOVERY, REJECTION = REJECTED, ' +
       'PAYMENT = PAID when the paid days cover the days owed by the entity (and the approved amount, if known), otherwise PARTIALLY_PAID; ' +
-      'NOTE = optional status change. Roles: SUPERADMIN, ADMIN, GH.',
+      'NOTE = NAIL or note, it never changes the status (the status is set by the events). Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiResponse({ status: 201, description: 'Inability with its updated tracking' })
   @ApiResponse({ status: 400, description: 'Invalid data or required field missing for the type' })
@@ -136,40 +136,46 @@ export class InabilityController {
     return this.throwIfError(await this.inabilityTrackingService.addFollowUp(id, dto, userId, siteId, role));
   }
 
-  @Delete(':id/follow-ups/:followUpId')
+  @Patch(':id/follow-ups/:followUpId/void')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability tracking')
   @ApiOperation({
-    summary: 'Delete latest inability follow-up',
+    summary: 'Void the latest inability follow-up',
     description:
-      'Corrects a typing error: only the latest event can be deleted, the status returns to the previous one and the deletion stays in the history. ' +
-      'The history of a paid inability cannot be deleted. Roles: SUPERADMIN, ADMIN, GH.',
+      'The history is never deleted (traceability). A wrong event is voided: it stays in the history with who voided it, when and why, ' +
+      'and stops counting for the filing number, payments and status (the status returns to the previous one). ' +
+      'Only the latest active event; the history of a paid inability cannot be changed. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
+  @ApiBody({ schema: { type: 'object', required: ['reason'], properties: { reason: { type: 'string', example: 'Se digitaron 3 días y eran 1' } } } })
   @ApiResponse({ status: 200, description: 'Inability with its updated tracking' })
+  @ApiResponse({ status: 400, description: 'reason is required (at least 5 characters)' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
   @ApiResponse({ status: 403, description: 'User role is not allowed' })
   @ApiResponse({ status: 404, description: 'Inability or follow-up not found' })
-  @ApiResponse({ status: 409, description: 'It is not the latest follow-up or the inability is paid' })
-  async removeFollowUp(
+  @ApiResponse({ status: 409, description: 'Not the latest active follow-up, already voided or the inability is paid' })
+  async voidFollowUp(
     @Param('id', ParseIntPipe) id: number,
     @Param('followUpId', ParseIntPipe) followUpId: number,
+    @Body('reason') reason: unknown,
     @CurrentUser('userId') userId: number,
     @CurrentUser('siteId') siteId: number,
     @CurrentUser('role') role: string,
   ) {
-    return this.throwIfError(await this.inabilityTrackingService.removeFollowUp(id, followUpId, userId, siteId, role));
+    const text = typeof reason === 'string' ? reason.trim() : '';
+    if (text.length < 5 || text.length > 500) throw new BadRequestException('reason is required (5 to 500 characters)');
+    return this.throwIfError(await this.inabilityTrackingService.voidFollowUp(id, followUpId, text, userId, siteId, role));
   }
 
   @Patch(':id/details')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability tracking')
   @ApiOperation({
     summary: 'Edit inability details',
     description:
       'Edits the data of an inability, or completes an old one, and recalculates who pays and the deadlines. The changed fields stay in the history. ' +
-      'Dates, origin and classification cannot change if extensions were registered after it. Roles: SUPERADMIN, ADMIN, GH.',
+      'Dates, origin and classification cannot change if extensions were registered after it. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiResponse({ status: 200, description: 'Inability updated with its new calculation' })
   @ApiResponse({ status: 400, description: 'Invalid data, IBC below the minimum wage or minimum wage not configured' })
@@ -189,13 +195,13 @@ export class InabilityController {
 
   @Post(':id/certificate')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability tracking')
   @ApiOperation({
     summary: 'Upload inability certificate',
     description:
       'Uploads or replaces the certificate file without reading it with the AI. Replacing deletes the previous file. ' +
-      'A paid inability keeps its certificate: it can only be uploaded if it had none. Roles: SUPERADMIN, ADMIN, GH.',
+      'A paid inability keeps its certificate: it can only be uploaded if it had none. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -227,7 +233,7 @@ export class InabilityController {
 
   @Post('certificate/extract')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability certificate')
   @ApiOperation({
     summary: 'Extract inability certificate',
@@ -236,7 +242,7 @@ export class InabilityController {
       'Digital PDFs are read from their text layer (free). Scans are read with the OpenAI vision model, sending only the certificate page ' +
       '(medical history pages are skipped); if the AI is unavailable, local OCR is used. The AI usage (tokens and cost) is logged (see /ai-usage). ' +
       'With id_worker, the document number is checked against the selected worker and the employer NIT against the company of the current contract. ' +
-      'No inability is created: the file and the reading are kept for 7 days so the registration can be resumed without reading it again. Roles: SUPERADMIN, ADMIN, GH.',
+      'No inability is created: the file and the reading are kept for 7 days so the registration can be resumed without reading it again. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -256,7 +262,7 @@ export class InabilityController {
   @ApiResponse({ status: 404, description: 'Worker not found' })
   @ApiResponse({ status: 413, description: 'File exceeds 15 MB' })
   @ApiResponse({ status: 415, description: 'Unsupported file type' })
-  @ApiResponse({ status: 422, description: 'The document could not be read' })
+  @ApiResponse({ status: 422, description: 'The document could not be read or is not an inability certificate (no AI tokens are spent on files without inability text)' })
   @ApiResponse({ status: 503, description: 'Extraction service unavailable' })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 15 * 1024 * 1024 } }))
   async extractCertificate(
@@ -282,14 +288,14 @@ export class InabilityController {
 
   @Post('certificate/manual')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability certificate')
   @ApiOperation({
     summary: 'Attach certificate without reading it',
     description:
       'Stores the certificate without calling the extractor, for when the reading service is unavailable or the document cannot be read. ' +
       'Returns the same structure as POST /inability/certificate/extract with no fields read (format MANUAL): the user enters every field and, ' +
-      'when registering, must confirm the certificate belongs to the worker (documentConfirmed). Kept for 7 days. Roles: SUPERADMIN, ADMIN, GH.',
+      'when registering, must confirm the certificate belongs to the worker (documentConfirmed). Kept for 7 days. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -309,6 +315,7 @@ export class InabilityController {
   @ApiResponse({ status: 404, description: 'Worker not found' })
   @ApiResponse({ status: 413, description: 'File exceeds 15 MB' })
   @ApiResponse({ status: 415, description: 'Unsupported file type' })
+  @ApiResponse({ status: 422, description: 'The document is not an inability certificate (checked with local OCR, no AI)' })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 15 * 1024 * 1024 } }))
   async attachCertificateManual(
     @UploadedFile() file: UploadedCertificate | undefined,
@@ -325,13 +332,13 @@ export class InabilityController {
 
   @Get('certificate/drafts')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability certificate')
   @ApiOperation({
     summary: 'List certificate drafts',
     description:
       'Certificates read by the current user for the worker and not registered yet, with the reading and the form as it was left. ' +
-      'Resuming a draft does not call the AI again. Drafts expire 7 days after the reading. Roles: SUPERADMIN, ADMIN, GH.',
+      'Resuming a draft does not call the AI again. Drafts expire 7 days after the reading. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiQuery({ name: 'id_worker', required: true, type: Number, example: 479 })
   @ApiResponse({ status: 200, description: 'Drafts, most recent first' })
@@ -349,11 +356,11 @@ export class InabilityController {
 
   @Put('certificate/drafts/:token')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability certificate')
   @ApiOperation({
     summary: 'Save certificate draft',
-    description: 'Stores the registration form as the user left it. It does not extend the 7 days of the reading. Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Stores the registration form as the user left it. It does not extend the 7 days of the reading. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiResponse({ status: 200, description: 'Draft saved' })
   @ApiResponse({ status: 400, description: 'Invalid data' })
@@ -370,9 +377,9 @@ export class InabilityController {
 
   @Get('certificate/drafts/:token/file')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability certificate')
-  @ApiOperation({ summary: 'Download certificate draft file', description: 'Returns the uploaded file of a draft. Roles: SUPERADMIN, ADMIN, GH.' })
+  @ApiOperation({ summary: 'Download certificate draft file', description: 'Returns the uploaded file of a draft. Roles: SUPERADMIN, ADMIN, GH, NOMINA.' })
   @ApiResponse({ status: 200, description: 'Certificate file' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
   @ApiResponse({ status: 403, description: 'User role is not allowed or certificate read by another user' })
@@ -387,9 +394,9 @@ export class InabilityController {
 
   @Delete('certificate/drafts/:token')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability certificate')
-  @ApiOperation({ summary: 'Discard certificate draft', description: 'Deletes the uploaded file, the reading and the form. Roles: SUPERADMIN, ADMIN, GH.' })
+  @ApiOperation({ summary: 'Discard certificate draft', description: 'Deletes the uploaded file, the reading and the form. Roles: SUPERADMIN, ADMIN, GH, NOMINA.' })
   @ApiResponse({ status: 200, description: 'Draft discarded' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
   @ApiResponse({ status: 403, description: 'User role is not allowed or certificate read by another user' })
@@ -400,14 +407,14 @@ export class InabilityController {
 
   @Post('register/preview')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability registration')
   @ApiOperation({
     summary: 'Preview inability registration',
     description:
       'Calculates, without saving, what the registration will store: contract and company on the start date, days of contract (28-day rule), ' +
       'INITIAL/EXTENSION suggested from the worker history, extension chain, who pays each day (company, EPS/ARL, pension fund), ' +
-      'filing and recovery deadlines and the minimum IBC. Roles: SUPERADMIN, ADMIN, GH.',
+      'filing and recovery deadlines and the minimum IBC. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiResponse({ status: 201, description: 'Calculation', type: InabilityPreviewEntity })
   @ApiResponse({ status: 400, description: 'Invalid data, invalid extension or IBC below the minimum wage' })
@@ -424,7 +431,7 @@ export class InabilityController {
 
   @Post('register')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability registration')
   @ApiOperation({
     summary: 'Register inability from certificate',
@@ -433,7 +440,7 @@ export class InabilityController {
       'Rejected when the document number read from the certificate does not match the worker (409 WORKER_MISMATCH), when the dates overlap ' +
       'another inability (409 OVERLAP), when the certificate is already registered (409 DUPLICATE_CERTIFICATE) or when the IBC is below the ' +
       'minimum wage of the start year. Stores the certificate file and a copy of contract, company, EPS, ARL, IBC and the payment days. ' +
-      'Roles: SUPERADMIN, ADMIN, GH.',
+      'Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiResponse({ status: 201, description: 'Inability registered', type: InabilityRegisteredEntity })
   @ApiResponse({ status: 400, description: 'Invalid data, document not confirmed, IBC below the minimum wage or minimum wage not configured' })
@@ -452,9 +459,9 @@ export class InabilityController {
 
   @Get(':id/certificate')
   @UseGuards(RolesGuard)
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Inability registration')
-  @ApiOperation({ summary: 'Download inability certificate', description: 'Returns the certificate file stored with the inability. Roles: SUPERADMIN, ADMIN, GH.' })
+  @ApiOperation({ summary: 'Download inability certificate', description: 'Returns the certificate file stored with the inability. Roles: SUPERADMIN, ADMIN, GH, NOMINA.' })
   @ApiResponse({ status: 200, description: 'Certificate file' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
   @ApiResponse({ status: 403, description: 'User role is not allowed' })
@@ -465,8 +472,8 @@ export class InabilityController {
     @CurrentUser('role') role: string,
   ) {
     const file = this.throwIfError(await this.inabilityRegistrationService.certificateFile(id, siteId, role));
-    const ext = extname(file.path).toLowerCase();
-    return new StreamableFile(createReadStream(file.path), {
+    const ext = extname(file.name).toLowerCase();
+    return new StreamableFile(file.buffer, {
       type: CERTIFICATE_TYPES[ext] ?? 'application/octet-stream',
       disposition: `inline; filename="${encodeURIComponent(file.name)}"`,
     });

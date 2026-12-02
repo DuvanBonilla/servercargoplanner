@@ -22,7 +22,13 @@ type WorkerContext = {
 const EXTRACTION_TIMEOUT_MS = 90_000;
 /** Certificado adjuntado sin lectura: el usuario digita todos los campos */
 const MANUAL_EXTRACTION = { format: 'MANUAL', engine: 'manual', entity: null, fields: {}, warnings: ['MANUAL_ENTRY'] };
-const nitDigits = (nit?: string | null) => (nit ?? '').replace(/\D/g, '').slice(0, 9);
+/** El lector no encontró texto de incapacidad (o la IA dijo que no es un certificado) */
+const NOT_A_CERTIFICATE = 'NOT_A_CERTIFICATE';
+const notACertificate = (): ServiceError => ({
+  status: 422,
+  message: 'The document is not an inability certificate: upload the certificate (photo or scan of the inability)',
+});
+const nitDigits =(nit?: string | null) => (nit ?? '').replace(/\D/g, '').slice(0, 9);
 const docDigits = (doc?: unknown) => String(doc ?? '').replace(/\D/g, '');
 /** Palabras significativas de un nombre de entidad (sin tildes ni siglas genéricas) */
 const GENERIC_WORDS = ['EPS', 'ARL', 'SAS', 'SEGUROS', 'COMPANIA', 'ENTIDAD', 'VIDA'];
@@ -77,7 +83,11 @@ export class CertificateExtractionService {
     return { worker, currentContract };
   }
 
-  async extract(file: UploadedCertificate, id_user: number, id_worker?: number, siteId?: number, role?: string) {
+  /**
+   * Lee el certificado (lector local o IA) y registra el consumo de IA. Es la única
+   * lectura que se cobra: Recepción la hace una vez y queda guardada.
+   */
+  async readCertificate(file: UploadedCertificate, id_user: number, id_worker?: number, siteId?: number, role?: string) {
     const context = await this.workerContext(id_worker, siteId, role);
     if ('status' in context) return context;
     const { worker, currentContract } = context;
@@ -100,10 +110,58 @@ export class CertificateExtractionService {
       });
     }
 
+    // No es una incapacidad: no se guarda; el usuario debe subir el certificado
+    if (extraction.format === NOT_A_CERTIFICATE) return notACertificate();
+    return { extraction, context };
+  }
+
+  async extract(file: UploadedCertificate, id_user: number, id_worker?: number, siteId?: number, role?: string) {
+    const read = await this.readCertificate(file, id_user, id_worker, siteId, role);
+    if (!('extraction' in read)) return read;
+    const { extraction, context } = read;
+
     // El archivo y la lectura quedan en el servidor: el registro los usa con este token
-    const fileToken = await this.storage.saveTemp(file, id_user, extraction, worker?.id);
+    const fileToken = await this.storage.saveTemp(file, id_user, extraction, context.worker?.id);
 
     return { fileToken, ...(await this.describe(extraction, context, siteId, role)) };
+  }
+
+  /**
+   * Lectura de una incapacidad recibida por Recepción, para que Nómina la registre SIN volver a
+   * leerla: se copia el archivo a un token del usuario con la lectura guardada. Si ya la había
+   * abierto, se devuelve ese mismo borrador (con lo que haya digitado).
+   */
+  async draftFromReception(
+    reception: { id: number; id_worker: number; extractedData: any; documentName: string; mimetype: string; size: number },
+    buffer: Buffer,
+    id_user: number,
+    siteId?: number,
+    role?: string,
+  ) {
+    const context = await this.workerContext(reception.id_worker, siteId, role);
+    if ('status' in context) return context;
+    const existing = (await this.storage.listTemp(id_user, reception.id_worker)).find((t) => t.meta.receptionId === reception.id);
+    const extraction = reception.extractedData ?? MANUAL_EXTRACTION;
+    const token =
+      existing?.token ??
+      (await this.storage.saveTemp(
+        { buffer, originalname: reception.documentName, mimetype: reception.mimetype, size: reception.size },
+        id_user,
+        extraction,
+        reception.id_worker,
+        reception.id,
+      ));
+    const meta = existing?.meta ?? (await this.storage.readTemp(token))!;
+    return {
+      fileToken: token,
+      originalName: meta.originalName,
+      mimetype: meta.mimetype,
+      createdAt: meta.createdAt,
+      expiresAt: this.storage.expiresAt(meta),
+      draft: meta.draft ?? null,
+      receptionId: reception.id,
+      ...(await this.describe(meta.extraction, context, siteId, role)),
+    };
   }
 
   /**
@@ -117,9 +175,29 @@ export class CertificateExtractionService {
     if (!this.storage.isAllowedType(file.mimetype)) {
       return { status: 415, message: `Certificate could not be extracted: unsupported file type ${file.mimetype}` };
     }
-    const fileToken = await this.storage.saveTemp(file, id_user, MANUAL_EXTRACTION, id_worker);
-    return { fileToken, ...(await this.describe(MANUAL_EXTRACTION, context, siteId, role)) };
+    // El soporte debe ser una incapacidad: se verifica con OCR local (sin IA). Si el servicio
+    // de lectura no responde se permite adjuntar y se deja el aviso.
+    const isInability = await this.isInabilityDocument(file);
+    if (isInability === false) return notACertificate();
+    const extraction = isInability === null
+      ? { ...MANUAL_EXTRACTION, warnings: [...MANUAL_EXTRACTION.warnings, 'CHECK_UNAVAILABLE'] }
+      : MANUAL_EXTRACTION;
+    const fileToken = await this.storage.saveTemp(file, id_user, extraction, id_worker);
+    return { fileToken, ...(await this.describe(extraction, context, siteId, role)) };
   }
+
+  /**
+   * ¿El archivo es una incapacidad? Solo OCR local del extractor, nunca IA.
+   * null = no se pudo verificar (servicio de lectura caído o archivo ilegible).
+   */
+  async isInabilityDocument(file: UploadedCertificate): Promise<boolean | null> {
+    const check = await this.callExtractor(file, undefined, undefined, '/check');
+    if ('status' in check && typeof check.status === 'number') return null;
+    return check.isCertificate === true;
+  }
+
+  /** Error que se devuelve cuando el soporte no es una incapacidad */
+  static notACertificate = notACertificate;
 
   /** Lecturas sin registrar del usuario para el trabajador: se continúan sin volver a gastar tokens de IA */
   async listDrafts(id_worker: number, id_user: number, siteId?: number, role?: string) {
@@ -166,6 +244,28 @@ export class CertificateExtractionService {
     return { fileToken: token };
   }
 
+  /**
+   * Si la IPS ya se registró antes, sugiere si está adscrita a la red de la EPS
+   * con lo que se marcó en sus últimas incapacidades (el usuario puede cambiarlo).
+   */
+  private async ipsNetworkSuggestion(extraction: any) {
+    const code = String(extraction?.fields?.ipsCode?.value ?? '').replace(/\D/g, '');
+    const name = String(extraction?.fields?.ipsName?.value ?? '').trim();
+    if (!code && !name) return null;
+    const rows = await this.prisma.inability.findMany({
+      where: {
+        ipsInNetwork: { not: null },
+        OR: [...(code ? [{ ipsCode: code }] : []), ...(name ? [{ ipsName: { equals: name, mode: 'insensitive' as const } }] : [])],
+      },
+      select: { ipsInNetwork: true },
+      orderBy: { id: 'desc' },
+      take: 20,
+    });
+    if (!rows.length) return null;
+    const yes = rows.filter((r) => r.ipsInNetwork).length;
+    return { inNetwork: yes * 2 >= rows.length, count: rows.length, inNetworkCount: yes };
+  }
+
   /** Relaciona una lectura con el trabajador seleccionado y los catálogos, con los datos de hoy */
   private async describe(extraction: any, { worker, currentContract }: WorkerContext, siteId?: number, role?: string) {
     // La entidad del certificado se relaciona con el catálogo por NIT (sin dígito de
@@ -181,6 +281,7 @@ export class CertificateExtractionService {
     };
 
     return {
+      ipsNetworkSuggestion: await this.ipsNetworkSuggestion(extraction),
       worker: worker ? { id: worker.id, name: worker.name, dni: worker.dni } : null,
       workerCheck: await this.checkWorker(extraction, worker, siteId, role),
       currentContract,
@@ -238,7 +339,12 @@ export class CertificateExtractionService {
     };
   }
 
-  private async callExtractor(file: UploadedCertificate, expectedDni?: string, expectedEmployerNit?: string): Promise<any> {
+  private async callExtractor(
+    file: UploadedCertificate,
+    expectedDni?: string,
+    expectedEmployerNit?: string,
+    path: '/extract' | '/check' = '/extract',
+  ): Promise<any> {
     const form = new FormData();
     form.append('file', new Blob([new Uint8Array(file.buffer)], { type: file.mimetype }), file.originalname);
     if (expectedDni) form.append('expectedDni', expectedDni);
@@ -247,7 +353,7 @@ export class CertificateExtractionService {
     const apiKey = this.config.get<string>('EXTRACTOR_API_KEY');
     let response: Response;
     try {
-      response = await fetch(`${this.extractorUrl}/extract`, {
+      response = await fetch(`${this.extractorUrl}${path}`, {
         method: 'POST',
         body: form,
         headers: apiKey ? { 'X-API-Key': apiKey } : undefined,

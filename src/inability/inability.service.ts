@@ -6,6 +6,8 @@ import { ValidationService } from 'src/common/validation/validation.service';
 import { FilterInabilityDto } from './dto/filter-inability';
 import { isPermissionActive } from 'src/common/utils/permission.utils';
 import { isInabilityActive } from 'src/common/utils/inability.utils';
+import { idleWorkerStatus } from 'src/common/utils/medical-attention.utils';
+import { formatColombianISODate, toColombianDateOnly } from 'src/common/utils/dateColombia';
 import { CertificateStorageService } from './service/certificate-storage.service';
 
 /** Datos médicos y del recobro: solo salen por /inability/tracking, restringido por rol */
@@ -27,7 +29,7 @@ const SENSITIVE_FIELDS = {
   observation: true,
   approvedAmount: true,
 } as const;
-const TRACKING_ROLES = ['SUPERADMIN', 'ADMIN', 'GH'];
+const TRACKING_ROLES = ['SUPERADMIN', 'ADMIN', 'GH', 'NOMINA'];
 
 @Injectable()
 export class InabilityService {
@@ -100,7 +102,8 @@ export class InabilityService {
     return this.prisma.worker.update({
       where: { id: workerId },
       data: {
-        status: hasActivePermissions ? 'PERMISSION' : 'AVALIABLE',
+        // Con gestión de atención médica abierta sigue sin poder asignarse
+        status: hasActivePermissions ? 'PERMISSION' : await idleWorkerStatus(this.prisma, workerId),
         dateDisableStart: null,
         dateDisableEnd: null,
       },
@@ -169,6 +172,31 @@ export class InabilityService {
   //   return isActive;
   // }
 
+  /**
+   * Un trabajador no puede tener dos incapacidades en las mismas fechas (días inclusivos).
+   * Una prórroga empieza el día siguiente al fin de la anterior, así que no se cruza.
+   */
+  private async overlapError(id_worker: number, startDate: Date, endDate: Date, excludeId?: number) {
+    // Columnas de solo fecha: se compara por día calendario de Colombia
+    const start = toColombianDateOnly(startDate);
+    const end = toColombianDateOnly(endDate);
+    const overlaps = await this.prisma.inability.findMany({
+      where: {
+        id_worker,
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+        dateDisableStart: { lte: end },
+        dateDisableEnd: { gte: start },
+      },
+      select: { id: true, dateDisableStart: true, dateDisableEnd: true },
+      orderBy: { dateDisableStart: 'asc' },
+    });
+    if (!overlaps.length) return null;
+    const list = overlaps
+      .map((i) => `#${i.id} (${formatColombianISODate(i.dateDisableStart)} to ${formatColombianISODate(i.dateDisableEnd)})`)
+      .join(', ');
+    return { status: 409, message: `The dates overlap another inability of the worker: ${list}` };
+  }
+
   async create(createInabilityDto: CreateInabilityDto, id_site?: number, userRole: string = 'ADMIN') {
     try {
       const validation = await this.validate.validateAllIds({
@@ -187,10 +215,15 @@ export class InabilityService {
         }
       }
 
+    const data = this.normalizeDateFields(createInabilityDto);
+    if (toColombianDateOnly(data.dateDisableEnd) < toColombianDateOnly(data.dateDisableStart)) {
+      return { status: 409, message: 'dateDisableEnd cannot be before dateDisableStart' };
+    }
+    const overlap = await this.overlapError(createInabilityDto.id_worker, data.dateDisableStart, data.dateDisableEnd);
+    if (overlap) return overlap;
+
        // Crear la incapacidad
-    const response = await this.prisma.inability.create({
-      data: this.normalizeDateFields(createInabilityDto),
-    });
+    const response = await this.prisma.inability.create({ data });
 
     // Sincroniza status + dateDisableStart/dateDisableEnd del worker con la
     // incapacidad vigente AHORA (puede ser esta u otra ya existente)
@@ -388,10 +421,15 @@ export class InabilityService {
       }
 
       const workerId = validation['id_worker'];
-      const response = await this.prisma.inability.update({
-        where: { id },
-        data: this.normalizeDateFields(updateInabilityDto),
-      });
+      const data = this.normalizeDateFields(updateInabilityDto);
+      if (data.dateDisableStart || data.dateDisableEnd) {
+        const start = data.dateDisableStart ?? new Date(validation['dateDisableStart']);
+        const end = data.dateDisableEnd ?? new Date(validation['dateDisableEnd']);
+        if (toColombianDateOnly(end) < toColombianDateOnly(start)) return { status: 409, message: 'dateDisableEnd cannot be before dateDisableStart' };
+        const overlap = await this.overlapError(workerId, start, end, id);
+        if (overlap) return overlap;
+      }
+      const response = await this.prisma.inability.update({ where: { id }, data });
 
       // Sincroniza status + dateDisableStart/dateDisableEnd del worker con la
       // incapacidad vigente AHORA (puede ser esta u otra ya existente). Si

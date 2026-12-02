@@ -13,7 +13,7 @@ import time
 from app import vision
 from app.formats import nueva_eps, sura
 from app.normalize import cie10, digits, plain
-from app.reader import MIN_TEXT_CHARS, Page, header_text, image_dpi as page_image_dpi, open_document, read_page
+from app.reader import MIN_TEXT_CHARS, Page, header_text, image_dpi as page_image_dpi, open_document, quick_page_text, read_page
 from app.schema import Entity, ExtractedField, ExtractionResult
 from app.validate import validate
 
@@ -31,6 +31,13 @@ TITLE_ONLY_FORMATS = {"MUTUALSER": ("MUTUALSER",)}
 MAX_PAGES = 15
 # Máximo de páginas que se envían al modelo si el título no se pudo identificar
 MAX_VISION_CALLS = 2
+# Páginas que se revisan completas (OCR local, sin IA) cuando ningún título es de certificado
+MAX_FULL_SCAN = 3
+
+NOT_A_CERTIFICATE = (
+    "NOT_A_CERTIFICATE: the document is not an inability certificate "
+    "(no inability or leave text was found); upload the certificate"
+)
 
 
 def detect(text: str):
@@ -53,6 +60,45 @@ def _format_name(module, header: str, entity: Entity) -> str:
 def _is_certificate_header(text: str) -> bool:
     t = re.sub(r"\s+", "", plain(text))
     return "INCAPACIDAD" in t and ("CERTIFICADO" in t or "EMISION" in t) or "LICENCIA" in t and "CERTIFICADO" in t
+
+
+def _mentions_inability(text: str) -> bool:
+    """El documento habla de una incapacidad o licencia (en cualquier parte de la página)."""
+    t = re.sub(r"\s+", "", plain(text))
+    return "INCAPACIDAD" in t or "INCAPACIT" in t or "LICENCIA" in t and ("MATERNIDAD" in t or "PATERNIDAD" in t)
+
+
+def certificate_pages(doc, headers: dict[int, str]) -> list[int]:
+    """Páginas que son (o pueden ser) el certificado, sin usar la IA.
+
+    Primero por el título; si ninguno lo es, se busca el texto de incapacidad
+    en las primeras páginas completas (formatos de clínicas con otro título).
+    Vacío = el documento no es una incapacidad: no se envía al modelo.
+    """
+    by_title = [i for i in headers if _is_certificate_header(headers[i])]
+    if by_title:
+        return by_title
+    # Encabezado que menciona la incapacidad en cualquier página (ya está leído: no cuesta)
+    by_header = [i for i in headers if _mentions_inability(headers[i])]
+    if by_header:
+        return by_header
+    return [
+        i for i in list(headers)[:MAX_FULL_SCAN]
+        if _mentions_inability(headers[i]) or _mentions_inability(quick_page_text(doc[i]))
+    ]
+
+
+def check(data: bytes, filename: str = "") -> dict:
+    """Solo verifica si el archivo es una incapacidad (sin IA): para adjuntarlo y llenar a mano."""
+    started = time.perf_counter()
+    doc, _ = open_document(data, filename)
+    headers = {index: header_text(doc[index]) for index in range(min(doc.page_count, MAX_PAGES))}
+    pages = certificate_pages(doc, headers)
+    return {
+        "isCertificate": bool(pages),
+        "pages": [i + 1 for i in pages],
+        "elapsedMs": int((time.perf_counter() - started) * 1000),
+    }
 
 
 def _low_resolution(page: Page, fields: dict[str, ExtractedField], keep: tuple[str, ...] = ()) -> list[str]:
@@ -135,7 +181,14 @@ def extract(
 
     # 2) Escaneo: se identifica la página del certificado por su título
     headers = {index: header_text(doc[index]) for index in pages}
-    candidates = [i for i in pages if _is_certificate_header(headers[i])] or list(pages)
+    candidates = certificate_pages(doc, headers)
+    if not candidates:
+        # Ni el título ni el texto hablan de incapacidad (una foto cualquiera, un QR, otro
+        # formulario): no se gasta la IA en él
+        return _result(
+            started, format="NOT_A_CERTIFICATE", source="ocr", engine="local",
+            warnings=[NOT_A_CERTIFICATE], pagesRead=len(headers),
+        )
     use_vision = engine == "openai" or (engine is None and vision.enabled())
     warnings: list[str] = []
 
@@ -178,11 +231,11 @@ def extract(
                 pagesRead=len(headers), usage=total_usage,
             )
         else:
-            if candidates[:MAX_VISION_CALLS]:
+            if total_usage is not None:
+                # El modelo revisó las páginas y ninguna es un certificado (la lectura ya se cobró)
                 return _result(
-                    started, format="UNKNOWN", source="ocr", engine="openai",
-                    warnings=["FORMAT_UNKNOWN: no inability certificate page was found; fill in the form manually"],
-                    pagesRead=len(headers), usage=total_usage,
+                    started, format="NOT_A_CERTIFICATE", source="ocr", engine="openai",
+                    warnings=[NOT_A_CERTIFICATE], pagesRead=len(headers), usage=total_usage,
                 )
 
     # 3) Respaldo: OCR local completo de las páginas candidatas

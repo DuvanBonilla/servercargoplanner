@@ -48,6 +48,8 @@ export interface PaymentSegment {
   from: string;
   to: string;
   days: number;
+  /** Porcentaje del IBC diario que se paga en estos días */
+  percent: number;
   /** Día de la cadena de prórrogas (1 = primer día de la INICIAL) */
   chainDayFrom: number;
   chainDayTo: number;
@@ -56,6 +58,49 @@ export interface PaymentSegment {
 }
 
 export const entityOf = (origin: InabilityOrigin): Payer => (origin === 'LABOR' ? 'ARL' : 'EPS');
+
+/** Días de la cadena pagados al 66,67 % en origen común; desde el siguiente, al 50 % */
+export const FULL_RATE_UNTIL_DAY = 90;
+
+/**
+ * Porcentaje del IBC diario según el día de la cadena (tabla de pagos): origen
+ * común días 1-90 al 66,67 % (empresa días 1-2, EPS 3-90), días 91 en adelante
+ * al 50 % (EPS 91-180, fondo 181-540, EPS 541+). Laboral y licencias, al 100 %.
+ */
+export const paymentPercent = (origin: InabilityOrigin, chainDay: number) =>
+  origin !== 'GENERAL' ? 100 : chainDay <= FULL_RATE_UNTIL_DAY ? 66.67 : 50;
+
+/**
+ * Valores en pesos de cada tramo: IBC diario (IBC / 30) por el porcentaje del
+ * día. En origen común el valor diario no puede ser menor al SMMLV diario.
+ */
+export function paymentAmounts(
+  payment: { segments: PaymentSegment[]; entity: Payer },
+  origin: InabilityOrigin,
+  ibc: number,
+  minimumWage: number,
+) {
+  const round = (value: number) => Math.round(value * 100) / 100;
+  // Valor diario real: el porcentaje del IBC diario; en origen común, si da menos del SMMLV diario, se paga el SMMLV diario
+  const daily = (percent: number) => {
+    const value = (ibc / 30) * (percent / 100);
+    const floor = minimumWage / 30;
+    return origin === 'GENERAL' && value < floor ? { value: floor, minimumWageApplied: true } : { value, minimumWageApplied: false };
+  };
+  const segments = payment.segments.map((s) => {
+    const d = daily(s.percent);
+    return { ...s, dailyValue: round(d.value), minimumWageApplied: d.minimumWageApplied, amount: round(s.days * d.value) };
+  });
+  const total = (payers: Payer[]) => round(segments.filter((s) => payers.includes(s.payer)).reduce((t, s) => t + s.amount, 0));
+  return {
+    segments,
+    company: total(['COMPANY']),
+    entity: total([payment.entity]),
+    pensionFund: total(['PENSION_FUND']),
+    /** Lo que se recobra: EPS/ARL más fondo de pensiones */
+    recoverable: total([payment.entity, 'PENSION_FUND']),
+  };
+}
 
 /** Códigos CIE-10 comparables: mayúsculas, sin espacios ni puntos */
 export const normalizeDiagnosis = (code?: string | null) =>
@@ -173,14 +218,15 @@ export function calculatePayment(input: PaymentInput) {
   for (let day = 1; day <= input.days; day++) {
     const chainDay = input.chainDaysBefore + day;
     const [payer, reason] = dayPayer(day, chainDay);
+    const percent = paymentPercent(input.origin, chainDay);
     const date = formatColombianISODate(addColombianDays(start, day - 1));
     const last = segments[segments.length - 1];
-    if (last && last.payer === payer && last.reason === reason) {
+    if (last && last.payer === payer && last.reason === reason && last.percent === percent) {
       last.to = date;
       last.days++;
       last.chainDayTo = chainDay;
     } else {
-      segments.push({ from: date, to: date, days: 1, chainDayFrom: chainDay, chainDayTo: chainDay, payer, reason });
+      segments.push({ from: date, to: date, days: 1, percent, chainDayFrom: chainDay, chainDayTo: chainDay, payer, reason });
     }
   }
 

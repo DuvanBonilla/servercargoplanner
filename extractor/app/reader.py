@@ -135,6 +135,17 @@ def header_text(page: pymupdf.Page, fraction: float = 0.3, dpi: int = 150) -> st
     return " ".join(text for _, text, _ in result or [])
 
 
+def quick_page_text(page: pymupdf.Page, dpi: int = 110) -> str:
+    """Texto de toda la página a baja resolución (sin IA): para saber si el
+    documento habla de una incapacidad antes de gastar tokens en él."""
+    if len(page.get_text().strip()) >= MIN_TEXT_CHARS:
+        return page.get_text()
+    pix = page.get_pixmap(dpi=dpi)
+    image = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)[:, :, :3]
+    result, _ = _ocr_engine()(image)
+    return " ".join(text for _, text, _ in result or [])
+
+
 def image_dpi(page: pymupdf.Page) -> int | None:
     """Resolución de la imagen más grande de la página (píxeles por pulgada impresa)."""
     best = None

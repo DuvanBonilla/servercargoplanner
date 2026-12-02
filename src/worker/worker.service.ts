@@ -11,6 +11,7 @@ import {
 } from 'src/worker-contract/worker-contract.service';
 import { formatColombianISODate } from 'src/common/utils/dateColombia';
 import { isPermissionActive } from 'src/common/utils/permission.utils';
+import { workersWithOpenMedicalAttention } from 'src/common/utils/medical-attention.utils';
 
 /**
  * Servicio para gestionar trabajadores
@@ -334,6 +335,9 @@ for (const permission of activePermissions) {
   }
 }
 
+    // Gestión de atención médica abierta: sin incapacidad ni permiso, no queda disponible
+    const medicalAttentionSet = await workersWithOpenMedicalAttention(this.prisma, workerIds);
+
 
     // =====================================================
     // ✅ PREPARAR ACTUALIZACIONES
@@ -360,6 +364,8 @@ for (const permission of activePermissions) {
         correctStatus = 'DISABLE';
       } else if (hasPermission) {
         correctStatus = 'PERMISSION';
+      } else if (medicalAttentionSet.has(worker.id)) {
+        correctStatus = 'MEDICAL_ATTENTION';
       } else {
         if (worker.status === 'ASSIGNED') {
           continue;
@@ -797,6 +803,7 @@ for (const permission of activePermissions) {
         DEACTIVATED: 0,
         DISABLE: 0,
         PERMISSION: 0,
+        MEDICAL_ATTENTION: 0,
       };
       statusCounts.forEach((row) => {
         counts[row.status] = row._count._all;
@@ -1020,6 +1027,16 @@ async findById(id: number, id_site?: number) {
             message: payrollCodeValidation.message,
             status: 409
           };
+        }
+      }
+
+      // Gestión de atención médica: solo se abre y se cierra por /medical-attention
+      if (updateWorkerDto.status && updateWorkerDto.status !== currentWorker.status) {
+        if (updateWorkerDto.status === 'MEDICAL_ATTENTION') {
+          return { message: 'Use POST /medical-attention to report a worker in medical attention', status: 409 };
+        }
+        if (currentWorker.status === 'MEDICAL_ATTENTION') {
+          return { message: 'The worker has an open medical attention case: close it before changing the status', status: 409 };
         }
       }
 

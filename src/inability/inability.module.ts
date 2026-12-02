@@ -10,10 +10,15 @@ import { AiUsageModule } from 'src/ai-usage/ai-usage.module';
 import { CertificateStorageService } from './service/certificate-storage.service';
 import { InabilityRegistrationService } from './service/inability-registration.service';
 import { InabilityTrackingService } from './service/inability-tracking.service';
+import { MedicalAttentionModule } from 'src/medical-attention/medical-attention.module';
+import { NotificationModule } from 'src/notification/notification.module';
+import { InabilityReceptionController } from './inability-reception.controller';
+import { InabilityStorageController } from './inability-storage.controller';
+import { InabilityReceptionService } from './service/inability-reception.service';
 
 @Module({
-  imports: [AuthModule, AiUsageModule],
-  controllers: [InabilityController],
+  imports: [AuthModule, AiUsageModule, MedicalAttentionModule, NotificationModule],
+  controllers: [InabilityController, InabilityReceptionController, InabilityStorageController],
   providers: [
     InabilityService,
     ValidationService,
@@ -22,6 +27,7 @@ import { InabilityTrackingService } from './service/inability-tracking.service';
     CertificateStorageService,
     InabilityRegistrationService,
     InabilityTrackingService,
+    InabilityReceptionService,
   ],
   // providers: [InabilityService, ValidationService, ExcelExportService, UpdateInabilityService],
 })

@@ -7,6 +7,7 @@ import {
   IsBoolean,
   IsEnum,
   IsInt,
+  IsNumber,
   IsObject,
   IsOptional,
   IsString,
@@ -175,6 +176,27 @@ export class RegisterInabilityDto {
   @IsString()
   @MaxLength(60)
   entityFilingNumber?: string;
+
+  @ApiProperty({
+    required: false,
+    example: '2026-11-26',
+    description: 'Date it was filed with the EPS/ARL (YYYY-MM-DD). Required with entityFilingNumber; not in the future nor before the issue/start date',
+  })
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: 'entityFilingDate must have the format YYYY-MM-DD' })
+  entityFilingDate?: string;
+
+  @ApiProperty({
+    required: false,
+    example: 140500,
+    description:
+      'What the company really paid the worker for its days, in pesos (e.g. the value of the work done), when it differs from the payment table',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 }, { message: 'companyApprovedAmount must be a value in pesos with at most 2 decimals' })
+  @Min(0, { message: 'companyApprovedAmount cannot be negative' })
+  companyApprovedAmount?: number;
 
   @ApiProperty({ required: false, example: '2026-10-20', description: 'Issue date (YYYY-MM-DD)' })
   @IsOptional()

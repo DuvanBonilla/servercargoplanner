@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { SharePointClient, sharePointName } from 'src/common/graph/sharepoint.client';
 import { ConfigService } from '@nestjs/config';
 import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
@@ -15,6 +16,29 @@ const EXTENSIONS: Record<string, string> = {
   'image/tiff': '.tif',
   'image/webp': '.webp',
 };
+
+/** Carpeta del certificado en SharePoint: Sede / Documento / "fecha tipo nombre" */
+export interface DocumentFolder {
+  site: string;
+  dni: string;
+  /** Fecha que encabeza el nombre del archivo (inicio de la incapacidad o día de recepción) */
+  date: Date;
+  /** Encabeza el nombre del archivo: Incapacidad, Recibida, "Carta terminación P2"... */
+  kind: string;
+}
+
+/**
+ * Nombre original del archivo subido. El navegador lo envía en UTF-8 pero multer lo entrega como
+ * latin1 ("GestiÃ³n" en vez de "Gestión"); se corrige solo si la conversión es válida.
+ */
+export const uploadName = (name: string) => {
+  if (!/[Â-Ã]/.test(name)) return name;
+  const fixed = Buffer.from(name, 'latin1').toString('utf8');
+  return fixed.includes('�') ? name : fixed;
+};
+
+/** Prefijo de las rutas guardadas en SharePoint (las demás son de la carpeta del servidor) */
+const SHAREPOINT = 'sharepoint:';
 
 /** Formulario a medio llenar, para continuar el registro sin volver a leer el certificado */
 export interface CertificateDraft {
@@ -33,6 +57,8 @@ export interface PendingCertificate {
   createdAt: string;
   /** Respuesta del extractor: el registro compara la cédula con esta lectura, no con lo que envíe el cliente */
   extraction: any;
+  /** Viene de una incapacidad recibida por Recepción: al registrar se marca como registrada */
+  receptionId?: number;
 }
 
 /**
@@ -43,7 +69,46 @@ export interface PendingCertificate {
  */
 @Injectable()
 export class CertificateStorageService {
+  private readonly logger = new Logger(CertificateStorageService.name);
+  private readonly sharePoint = new SharePointClient();
+
   constructor(private readonly config: ConfigService) {}
+
+  /** Dónde quedan los certificados definitivos: SharePoint si está configurado, si no la carpeta del servidor */
+  get driver(): 'sharepoint' | 'local' {
+    return SharePointClient.configured() ? 'sharepoint' : 'local';
+  }
+
+  sharePointStatus() {
+    return this.sharePoint.status();
+  }
+
+  /**
+   * Guarda un certificado definitivo. Con SharePoint configurado va SIEMPRE a SharePoint
+   * (Sede / Documento / "AAAA-MM-DD Tipo nombre") y en la base solo queda la ruta; si SharePoint
+   * falla, la operación falla (nunca se guarda en el servidor). Sin SharePoint, a la carpeta del servidor.
+   */
+  private async saveDocument(
+    buffer: Buffer,
+    mimetype: string,
+    originalName: string,
+    localDir: string,
+    folder?: DocumentFolder,
+    baseFolder?: string,
+  ): Promise<string> {
+    const ext = this.extensionOf(mimetype, originalName);
+    if (this.driver === 'sharepoint') {
+      const target = folder ?? { site: 'Sin sede', dni: '', date: new Date(), kind: 'Incapacidad' as const };
+      const base = sharePointName(uploadName(originalName).replace(/\.[^.]+$/, ''));
+      const day = target.date.toISOString().slice(0, 10);
+      const path = `${sharePointName(target.site)}/${target.dni.replace(/\D/g, '') || 'sin-documento'}/${day} ${target.kind} ${base}${ext}`;
+      return SHAREPOINT + (await this.sharePoint.upload(path, buffer, mimetype, baseFolder));
+    }
+    const relative = join(localDir, `${randomUUID()}${ext}`);
+    await fs.mkdir(join(this.root, localDir), { recursive: true });
+    await fs.writeFile(join(this.root, relative), buffer);
+    return relative.split(sep).join('/');
+  }
 
   private get root() {
     return this.config.get<string>('INABILITY_STORAGE_DIR') || join(process.cwd(), 'storage');
@@ -59,11 +124,8 @@ export class CertificateStorageService {
   }
 
   /** Guarda directo en la ubicación definitiva (certificado cargado sin lectura) */
-  async saveFinal(file: UploadedCertificate, year: number): Promise<string> {
-    const relative = join('inability', String(year), `${randomUUID()}${this.extensionOf(file.mimetype, file.originalname)}`);
-    await fs.mkdir(join(this.root, 'inability', String(year)), { recursive: true });
-    await fs.writeFile(join(this.root, relative), file.buffer);
-    return relative.split(sep).join('/');
+  async saveFinal(file: UploadedCertificate, year: number, folder?: DocumentFolder): Promise<string> {
+    return this.saveDocument(file.buffer, file.mimetype, file.originalname, join('inability', String(year)), folder);
   }
 
   /** El archivo puede faltar si el almacenamiento se movió o se borró a mano */
@@ -78,7 +140,7 @@ export class CertificateStorageService {
     return EXTENSIONS[mimetype] ?? (extname(originalName).toLowerCase() || '.bin');
   }
 
-  async saveTemp(file: UploadedCertificate, id_user: number, extraction: any, id_worker?: number | null): Promise<string> {
+  async saveTemp(file: UploadedCertificate, id_user: number, extraction: any, id_worker?: number | null, receptionId?: number): Promise<string> {
     await this.cleanupTemp();
     const token = randomUUID();
     const paths = this.tempPaths(token);
@@ -86,11 +148,12 @@ export class CertificateStorageService {
     const meta: PendingCertificate = {
       id_user,
       id_worker: id_worker ?? null,
-      originalName: file.originalname,
+      originalName: uploadName(file.originalname),
       mimetype: file.mimetype,
       size: file.size,
       createdAt: new Date().toISOString(),
       extraction,
+      ...(receptionId ? { receptionId } : {}),
     };
     await fs.writeFile(paths.file, file.buffer);
     await fs.writeFile(paths.meta, JSON.stringify(meta));
@@ -141,12 +204,63 @@ export class CertificateStorageService {
    * relativa. Se hace ANTES de insertar la incapacidad para no consumir un id
    * si falla el archivo; si falla el insert, se borra con remove().
    */
-  async promote(token: string, meta: PendingCertificate, year: number): Promise<string> {
-    const relative = join('inability', String(year), `${token}${this.extensionOf(meta.mimetype, meta.originalName)}`);
-    const target = join(this.root, relative);
-    await fs.mkdir(join(this.root, 'inability', String(year)), { recursive: true });
-    await fs.copyFile(this.tempPaths(token).file, target);
-    return relative.split(sep).join('/');
+  async promote(token: string, meta: PendingCertificate, year: number, folder?: DocumentFolder): Promise<string> {
+    const buffer = await fs.readFile(this.tempPaths(token).file);
+    return this.saveDocument(buffer, meta.mimetype, meta.originalName, join('inability', String(year)), folder);
+  }
+
+  /** Guarda el certificado recibido por Recepción (definitivo: no vence como las lecturas temporales) */
+  async saveReception(file: UploadedCertificate, folder?: DocumentFolder): Promise<string> {
+    return this.saveDocument(file.buffer, file.mimetype, file.originalname, join('receptions', String(new Date().getFullYear())), folder);
+  }
+
+  /**
+   * Carta de terminación de contrato firmada. En SharePoint va a la carpeta SHAREPOINT_CONTRACTS_FOLDER
+   * (por defecto "Contratos") / Sede / Documento, separada de las incapacidades.
+   */
+  async saveContractNotice(file: UploadedCertificate, folder: DocumentFolder): Promise<string> {
+    const base = process.env.SHAREPOINT_CONTRACTS_FOLDER || 'Contratos';
+    return this.saveDocument(file.buffer, file.mimetype, file.originalname, join('contracts', String(folder.date.getUTCFullYear())), folder, base);
+  }
+
+  /** Contenido de un certificado guardado (SharePoint o carpeta del servidor); null si no está */
+  async read(documentPath: string): Promise<Buffer | null> {
+    if (documentPath.startsWith(SHAREPOINT)) return this.sharePoint.download(documentPath.slice(SHAREPOINT.length));
+    const full = this.resolve(documentPath);
+    return full ? fs.readFile(full).catch(() => null) : null;
+  }
+
+  isSharePointPath(documentPath: string) {
+    return documentPath.startsWith(SHAREPOINT);
+  }
+
+  /** Tipo del archivo según su extensión (para subir los certificados que quedaron en el servidor) */
+  mimetypeOf(path: string) {
+    const ext = extname(path).toLowerCase();
+    return Object.keys(EXTENSIONS).find((type) => EXTENSIONS[type] === ext) ?? 'application/octet-stream';
+  }
+
+  /**
+   * Pasa a SharePoint un certificado que está en la carpeta del servidor: lo sube, comprueba que
+   * quedó idéntico y solo entonces borra la copia local. Devuelve la nueva ruta (null si no existe).
+   */
+  async moveToSharePoint(documentPath: string, originalName: string, folder: DocumentFolder): Promise<string | null> {
+    const buffer = await this.read(documentPath);
+    if (!buffer) return null;
+    const mimetype = this.mimetypeOf(documentPath);
+    const name = extname(originalName) ? originalName : `${originalName}${this.extensionOf(mimetype, documentPath)}`;
+    const target = await this.saveDocument(buffer, mimetype, name, '', folder);
+    const copy = await this.read(target);
+    if (!copy || Buffer.compare(copy, buffer) !== 0) {
+      await this.remove(target);
+      throw new Error(`The copy of ${documentPath} in SharePoint does not match the original`);
+    }
+    return target;
+  }
+
+  /** Borra la copia local después de guardar la nueva ruta en la base */
+  async removeLocal(documentPath: string) {
+    if (!this.isSharePointPath(documentPath)) await this.remove(documentPath);
   }
 
   async discardTemp(token: string) {
@@ -160,8 +274,13 @@ export class CertificateStorageService {
     return full.startsWith(normalize(this.root) + sep) ? full : null;
   }
 
-  async remove(relativePath: string) {
-    const full = this.resolve(relativePath);
+  async remove(documentPath: string) {
+    if (documentPath.startsWith(SHAREPOINT)) {
+      // Si falla, el archivo queda huérfano en SharePoint, pero no se interrumpe la operación
+      await this.sharePoint.remove(documentPath.slice(SHAREPOINT.length)).catch((error) => this.logger.warn(`${error}`));
+      return;
+    }
+    const full = this.resolve(documentPath);
     if (full) await fs.rm(full, { force: true });
   }
 

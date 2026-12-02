@@ -14,6 +14,8 @@ model User {
   username          String              @unique
   password          String
   phone             String
+  /// Correo para avisos del sistema (gestión de atención médica, incapacidades)
+  email             String?
   role              Role                @default(ADMIN)
   occupation        String
   status            StatusActivation    @default(ACTIVE)
@@ -23,6 +25,9 @@ model User {
   inChargeOperation InChargeOperation[]
   inability         Inability[]
   inabilityFollowUps InabilityFollowUp[]
+  inabilityFollowUpsVoided InabilityFollowUp[] @relation("InabilityFollowUpVoider")
+  inabilityReceptionsReceived InabilityReception[] @relation("InabilityReceptionReceiver")
+  inabilityReceptionsReviewed InabilityReception[] @relation("InabilityReceptionReviewer")
   permissions       Permission[]
   areas             JobArea[]
   operation         Operation[]
@@ -48,6 +53,12 @@ model User {
   WorkerContract    WorkerContract[]
   MinimumWage       MinimumWage[]
   AiUsageLog        AiUsageLog[]
+  medicalAttentionsReported MedicalAttention[] @relation("MedicalAttentionReporter")
+  medicalAttentionsClosed   MedicalAttention[] @relation("MedicalAttentionCloser")
+  medicalAttentionsSupervised MedicalAttention[] @relation("MedicalAttentionSupervisors")
+  contractNotices   ContractPeriod[]  @relation("ContractPeriodNotice")
+  notificationsCreated      Notification[]
+  notificationReads         NotificationRead[]
 
   @@index([id_site])
   @@index([id_subsite])
@@ -139,6 +150,8 @@ model Worker {
   subSite          SubSite?           @relation(fields: [id_subsite], references: [id])
   contracts        WorkerContract[]
   aiUsageLogs      AiUsageLog[]
+  medicalAttentions MedicalAttention[]
+  inabilityReceptions InabilityReception[]
 
   @@index([id_area])
   @@index([id_user])
@@ -313,6 +326,8 @@ model CalledAttention {
   createAt    DateTime  @default(now())
   user        User      @relation(fields: [id_user], references: [id])
   worker      Worker    @relation(fields: [dni_worker], references: [dni])
+  /// Gestión de atención médica que generó esta falta (inasistencia) al cerrarse
+  medicalAttention MedicalAttention?
 
   @@index([id_user])
 }
@@ -451,6 +466,8 @@ model WorkerContract {
   /// Trabajador reubicado: el contrato sigue vigente sin fecha de terminación hasta que se cierre
   isRelocated  Boolean       @default(false)
   inabilities  Inability[]
+  /// Periodos de 3 meses del contrato prorrogable (FIXED_3_MONTHS_RENEWABLE)
+  periods      ContractPeriod[]
   id_user      Int
   user         User          @relation(fields: [id_user], references: [id])
   createdAt    DateTime      @default(now())
@@ -492,6 +509,8 @@ model Inability {
   authorizationNumber String?
   /// Radicado de la EPS/ARL (cambia si se rechaza y se vuelve a radicar)
   entityFilingNumber  String?
+  /// Fecha en que se radicó ante la EPS/ARL
+  entityFilingDate    DateTime?        @db.Date
   /// Número de liquidación único de la EPS/ARL
   nail                String?
   issueDate           DateTime?        @db.Date
@@ -536,9 +555,16 @@ model Inability {
   recoveryStatus      InabilityRecoveryStatus @default(PENDING)
   /// Valor aprobado por la EPS/ARL en su liquidación
   approvedAmount      Decimal?         @db.Decimal(14, 2)
-  /// Lo que paga la empresa al trabajador: IBC diario x días a cargo de la empresa
+  /// Lo que paga la empresa al trabajador por sus días, según la tabla de pagos
   companyAmount       Decimal?         @db.Decimal(14, 2)
+  /// Lo que la empresa realmente le pagó al trabajador por sus días (p. ej. el valor de su labor,
+  /// que puede ser distinto al calculado por la tabla de pagos)
+  companyApprovedAmount Decimal?       @db.Decimal(14, 2)
+  /// Lo que debe pagar la EPS/ARL y el fondo de pensiones según la tabla de pagos (lo que se recobra)
+  entityAmount        Decimal?         @db.Decimal(14, 2)
   followUps           InabilityFollowUp[]
+  medicalAttentions   MedicalAttention[]
+  receptions          InabilityReception[]
 
   @@index([id_worker])
   @@index([id_user])
@@ -564,12 +590,135 @@ model InabilityFollowUp {
   pqrNumber      String?
   amount         Decimal?                @db.Decimal(14, 2)
   days           Int?
+  /// PAYMENT: quién pagó (la EPS/ARL o el fondo de pensiones en los días 181-540)
+  payer          RecoveryPayer?
   description    String?
   id_user        Int
   user           User                    @relation(fields: [id_user], references: [id])
   createAt       DateTime                @default(now())
+  /// El historial no se borra: un registro equivocado se anula (queda visible y deja de contar)
+  voidedAt       DateTime?
+  id_voided_by   Int?
+  voidedBy       User?                   @relation("InabilityFollowUpVoider", fields: [id_voided_by], references: [id])
+  voidReason     String?
 
   @@index([id_inability])
+  @@index([id_user])
+}
+
+/// Certificado de incapacidad recibido por Recepción. Se lee UNA sola vez (la lectura queda aquí,
+/// con la huella del archivo); Nómina lo revisa y registra la incapacidad sin volver a leerlo.
+model InabilityReception {
+  id               Int                 @id @default(autoincrement())
+  id_worker        Int
+  worker           Worker              @relation(fields: [id_worker], references: [id])
+  id_site          Int
+  site             Site                @relation(fields: [id_site], references: [id])
+  /// Cómo llegó el certificado
+  channel          ReceptionChannel
+  /// Se recibió el original físico
+  originalReceived Boolean             @default(false)
+  observation      String?
+  /// SHA-256 del archivo: el mismo archivo no se recibe ni se lee dos veces
+  fileHash         String
+  documentPath     String
+  documentName     String
+  mimetype         String
+  size             Int
+  /// Lectura del certificado (IA o lector local), hecha una sola vez al recibir
+  extractedData    Json?
+  status           ReceptionStatus     @default(PENDING)
+  id_received_by   Int
+  receivedBy       User                @relation("InabilityReceptionReceiver", fields: [id_received_by], references: [id])
+  createAt         DateTime            @default(now())
+  /// Quién la registró o la devolvió y cuándo
+  id_reviewed_by   Int?
+  reviewedBy       User?               @relation("InabilityReceptionReviewer", fields: [id_reviewed_by], references: [id])
+  reviewedAt       DateTime?
+  returnReason     String?
+  id_inability     Int?
+  inability        Inability?          @relation(fields: [id_inability], references: [id], onDelete: SetNull)
+  /// Aviso a Nómina (con él se sabe quién lo vio)
+  id_notification  Int?
+
+  @@index([id_site, status])
+  @@index([fileHash])
+  @@index([id_worker])
+}
+
+/// Gestión de atención médica: el trabajador avisa que está enfermo y aún no trae certificado.
+/// Mientras está abierta el trabajador queda en MEDICAL_ATTENTION y no se puede asignar.
+model MedicalAttention {
+  id               Int                          @id @default(autoincrement())
+  id_worker        Int
+  worker           Worker                       @relation(fields: [id_worker], references: [id])
+  id_site          Int
+  site             Site                         @relation(fields: [id_site], references: [id])
+  /// Fecha del reporte (día de Colombia)
+  reportDate       DateTime                     @db.Date
+  observation      String
+  /// Estado del trabajador antes del reporte (auditoría)
+  previousStatus   Status
+  status           MedicalAttentionStatus       @default(OPEN)
+  id_reported_by   Int
+  reportedBy       User                         @relation("MedicalAttentionReporter", fields: [id_reported_by], references: [id])
+  /// Supervisores a cargo que se notifican (si reporta un supervisor, es él mismo)
+  supervisors      User[]                       @relation("MedicalAttentionSupervisors")
+  /// Falta de inasistencia creada al cerrar el caso
+  id_called_attention Int?                      @unique
+  calledAttention  CalledAttention?             @relation(fields: [id_called_attention], references: [id], onDelete: SetNull)
+  closedAt         DateTime?
+  id_closed_by     Int?
+  closedBy         User?                        @relation("MedicalAttentionCloser", fields: [id_closed_by], references: [id])
+  closeReason      MedicalAttentionCloseReason?
+  closeObservation String?
+  /// Incapacidad que cerró el caso
+  id_inability     Int?
+  inability        Inability?                   @relation(fields: [id_inability], references: [id], onDelete: SetNull)
+  /// Cuándo se avisó a GH que el caso sigue abierto
+  reminderSentAt   DateTime?
+  createAt         DateTime                     @default(now())
+  updateAt         DateTime                     @updatedAt
+
+  @@index([id_worker])
+  @@index([id_site, status])
+  @@index([id_inability])
+}
+
+/// Notificación del sistema para los usuarios de unos roles en una sede (se guarda en BD)
+model Notification {
+  id            Int                @id @default(autoincrement())
+  type          NotificationType
+  title         String
+  message       String
+  /// Roles que la reciben (SUPERADMIN la ve en todas las sedes si su rol está incluido)
+  roles         Role[]
+  /// Usuarios que la reciben aunque su rol no esté en roles (p. ej. el supervisor a cargo)
+  userIds       Int[]              @default([])
+  /// Sede (null = todas las sedes)
+  id_site       Int?
+  site          Site?              @relation(fields: [id_site], references: [id])
+  /// Registro relacionado, p. ej. MEDICAL_ATTENTION / INABILITY
+  entityType    String?
+  entityId      Int?
+  id_created_by Int?
+  createdBy     User?              @relation(fields: [id_created_by], references: [id])
+  createAt      DateTime           @default(now())
+  reads         NotificationRead[]
+
+  @@index([id_site, createAt])
+  @@index([entityType, entityId])
+}
+
+/// Quién leyó cada notificación y cuándo
+model NotificationRead {
+  id_notification Int
+  notification    Notification @relation(fields: [id_notification], references: [id], onDelete: Cascade)
+  id_user         Int
+  user            User         @relation(fields: [id_user], references: [id], onDelete: Cascade)
+  readAt          DateTime     @default(now())
+
+  @@id([id_notification, id_user])
   @@index([id_user])
 }
 
@@ -642,6 +791,9 @@ model Site {
   id_user           Int?                @default(36)
   user              User?               @relation("SiteCreator", fields: [id_user], references: [id])
   zones             Zone[]
+  medicalAttentions MedicalAttention[]
+  notifications     Notification[]
+  inabilityReceptions InabilityReception[]
 }
 
 model SubSite {
@@ -892,7 +1044,8 @@ enum WorkerType {
 enum ContractType {
   OBRA_LABOR
   FIXED_13_WEEKS
-  FIXED_3_MONTHS
+  /// 3 meses prorrogable: GH lo aprueba a 1 año (inicial + 3 prórrogas de 3 meses)
+  FIXED_3_MONTHS_RENEWABLE
   FIXED_1_YEAR
   INDEFINITE
   APPRENTICESHIP
@@ -951,6 +1104,7 @@ enum Role {
   SUPERVISOR
   PROGRAMMER
   RECEPTION
+  NOMINA
 }
 
 enum Status {
@@ -960,6 +1114,51 @@ enum Status {
   DEACTIVATED
   DISABLE
   PERMISSION
+  MEDICAL_ATTENTION
+}
+
+/// Quién paga un recobro: la EPS/ARL de la incapacidad o el fondo de pensiones
+enum RecoveryPayer {
+  ENTITY
+  PENSION_FUND
+}
+
+enum ReceptionChannel {
+  PHYSICAL
+  WHATSAPP
+  EMAIL
+  OTHER
+}
+
+enum ReceptionStatus {
+  /// Recibida, falta que Nómina la registre
+  PENDING
+  /// Nómina registró la incapacidad
+  REGISTERED
+  /// Nómina la devolvió a Recepción (ilegible, de otro trabajador...)
+  RETURNED
+}
+
+enum MedicalAttentionStatus {
+  OPEN
+  CLOSED
+}
+
+enum MedicalAttentionCloseReason {
+  /// Se registró la incapacidad del trabajador
+  INABILITY_REGISTERED
+  /// Volvió a trabajar sin certificado
+  RETURNED_TO_WORK
+  OTHER
+}
+
+enum NotificationType {
+  MEDICAL_ATTENTION_OPENED
+  MEDICAL_ATTENTION_CLOSED
+  MEDICAL_ATTENTION_REMINDER
+  INABILITY_RECEIVED
+  INABILITY_RETURNED
+  CONTRACT_NOTICE_DUE
 }
 
 enum StatusOperation {
@@ -1012,4 +1211,39 @@ enum ClientEmailType {
 enum TokenType {
   CONFIRMATION
   LIQUIDATION
+}
+
+/// Periodo de 3 meses de un contrato FIXED_3_MONTHS_RENEWABLE (1 a 4). En el sistema el contrato
+/// dura 1 año; 1 mes antes del fin de cada periodo GH entrega al empleado la carta de terminación
+/// y registra aquí la carta firmada (se avisa al área de archivo).
+model ContractPeriod {
+  id                 Int            @id @default(autoincrement())
+  id_contract        Int
+  contract           WorkerContract @relation(fields: [id_contract], references: [id], onDelete: Cascade)
+  /// Consecutivo del periodo: 1 a 4
+  number             Int
+  startDate          DateTime       @db.Date
+  endDate            DateTime       @db.Date
+  /// Día desde el que se avisa a GH (1 mes antes del fin del periodo)
+  noticeDate         DateTime       @db.Date
+  /// Cuándo se avisó a GH
+  alertedAt          DateTime?
+  /// Fecha en que el empleado firmó la carta de terminación
+  deliveredDate      DateTime?      @db.Date
+  /// Carta firmada (ruta en SharePoint)
+  documentPath       String?
+  documentName       String?
+  id_notice_user     Int?
+  noticeUser         User?          @relation("ContractPeriodNotice", fields: [id_notice_user], references: [id])
+  noticeRegisteredAt DateTime?
+  /// Cuándo se avisó al área de archivo
+  archiveNotifiedAt  DateTime?
+  /// El contrato terminó antes de este periodo: ya no se avisa
+  cancelledAt        DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  @@unique([id_contract, number])
+  @@index([noticeDate])
+  @@index([id_notice_user])
 }

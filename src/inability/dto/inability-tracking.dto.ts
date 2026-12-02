@@ -59,6 +59,16 @@ export class CreateInabilityFollowUpDto {
   @Min(0.01, { message: 'amount must be greater than 0' })
   amount?: number;
 
+  @ApiProperty({
+    required: false,
+    enum: ['ENTITY', 'PENSION_FUND'],
+    example: 'ENTITY',
+    description: 'PAYMENT: who paid. ENTITY = the EPS/ARL (default); PENSION_FUND only when the inability has pension fund days',
+  })
+  @IsOptional()
+  @IsIn(['ENTITY', 'PENSION_FUND'], { message: 'payer must be ENTITY or PENSION_FUND' })
+  payer?: 'ENTITY' | 'PENSION_FUND';
+
   @ApiProperty({ required: false, example: 3, description: 'PAYMENT: days covered by the payment (required)' })
   @IsOptional()
   @Type(() => Number)
@@ -72,18 +82,4 @@ export class CreateInabilityFollowUpDto {
   @IsString()
   @MaxLength(1000)
   description?: string;
-
-  @ApiProperty({
-    enum: InabilityRecoveryStatus,
-    required: false,
-    example: InabilityRecoveryStatus.PAID,
-    description:
-      'NOTE: optional status change. The other types set it: FILING = FILED, PQR = IN_RECOVERY, REJECTION = REJECTED, ' +
-      'PAYMENT = PAID when the paid days cover the days owed by the entity and the paid amount covers the approved amount, otherwise PARTIALLY_PAID',
-  })
-  @IsOptional()
-  @IsEnum(InabilityRecoveryStatus, {
-    message: `recoveryStatus must be one of the following: ${Object.values(InabilityRecoveryStatus).join(', ')}`,
-  })
-  recoveryStatus?: InabilityRecoveryStatus;
 }

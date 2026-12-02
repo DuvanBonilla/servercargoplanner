@@ -17,11 +17,13 @@ import {
   deadlines,
   findExtensionCandidate,
   inclusiveDays,
+  paymentAmounts,
   MAX_EXTENSION_GAP_DAYS,
   normalizeDiagnosis,
 } from '../inability-rules';
 import { CertificateStorageService } from './certificate-storage.service';
-import { companyAmount, initialRecoveryStatus, owedDays, paymentStatus } from './inability-tracking.service';
+import { initialRecoveryStatus, owedDays, paymentStatus } from './inability-tracking.service';
+import { MedicalAttentionService } from 'src/medical-attention/medical-attention.service';
 
 type ServiceError = { status: number; message: string; details?: Record<string, unknown> };
 
@@ -41,6 +43,7 @@ export class InabilityRegistrationService {
     private readonly prisma: PrismaService,
     private readonly storage: CertificateStorageService,
     private readonly inabilityService: InabilityService,
+    private readonly medicalAttention: MedicalAttentionService,
   ) {}
 
   private async loadWorker(id_worker: number, siteId?: number, role?: string) {
@@ -233,6 +236,7 @@ export class InabilityRegistrationService {
         message: `ibc (${dto.ibc}) cannot be lower than the minimum wage of ${year} (${wage.value})`,
       } as ServiceError;
     }
+    const amounts = wage && dto.ibc !== undefined ? paymentAmounts(payment, dto.origin, dto.ibc, wage.value) : null;
 
     return {
       worker: { id: worker.id, name: worker.name, dni: worker.dni },
@@ -263,7 +267,11 @@ export class InabilityRegistrationService {
         daysBefore: chainDaysBefore,
         totalDays: chainDaysBefore + days,
       },
-      payment,
+      payment: amounts ? { ...payment, segments: amounts.segments } : payment,
+      /** Valores en pesos según la tabla de pagos (requiere IBC y SMMLV del año) */
+      amounts: amounts
+        ? { company: amounts.company, entity: amounts.entity, pensionFund: amounts.pensionFund, recoverable: amounts.recoverable }
+        : null,
       minimumWage: wage ? { year, value: wage.value, dailyValue: wage.value / DAYS_PER_MONTH } : null,
       dailyIbc: dto.ibc !== undefined ? dto.ibc / DAYS_PER_MONTH : null,
       filingDeadline: isoOrNull(filingDeadline),
@@ -355,6 +363,8 @@ export class InabilityRegistrationService {
       } as ServiceError;
     }
 
+    const filing = this.filingDate(dto, start);
+    if (filing.error) return filing.error;
     const id_eps = await this.resolveEps(dto);
     if (id_eps !== null && typeof id_eps === 'object') return id_eps;
     const id_arl = dto.origin === 'LABOR' ? (contract?.company?.arl?.id ?? null) : null;
@@ -370,7 +380,15 @@ export class InabilityRegistrationService {
       dto.origin === 'LABOR' ? 'LABOR' : literal.includes('TRANSITO') ? 'TRANSIT' : 'DISEASE';
 
     // El archivo se copia ANTES del insert: si falla, no se consume un id
-    const documentPath = await this.storage.promote(dto.fileToken, pending, start.getUTCFullYear());
+    const initialStatus = initialRecoveryStatus(calculation.payment);
+    const filedOnRegister = !!dto.entityFilingNumber && initialStatus === 'PENDING';
+    const site = await this.prisma.worker.findUnique({ where: { id: dto.id_worker }, select: { Site: { select: { name: true } } } });
+    const documentPath = await this.storage.promote(dto.fileToken, pending, start.getUTCFullYear(), {
+      site: site?.Site.name ?? 'Sin sede',
+      dni: calculation.worker.dni,
+      date: start,
+      kind: 'Incapacidad',
+    });
     const approvedTotal = Number(fields.approvedTotal?.value);
     let created: any;
     try {
@@ -378,7 +396,7 @@ export class InabilityRegistrationService {
         await tx.$executeRaw`LOCK TABLE "Inability" IN SHARE ROW EXCLUSIVE MODE`;
         const conflict = await this.findConflict(tx, dto, start, end, id_eps, id_arl);
         if (conflict) return conflict;
-        return tx.inability.create({
+        const row = await tx.inability.create({
           data: {
             id_worker: dto.id_worker,
             id_user,
@@ -393,6 +411,7 @@ export class InabilityRegistrationService {
             certificateNumber: dto.certificateNumber ?? null,
             authorizationNumber: dto.authorizationNumber ?? null,
             entityFilingNumber: dto.entityFilingNumber ?? null,
+            entityFilingDate: filing.value,
             issueDate: dto.issueDate ? toColombianDateOnly(dto.issueDate) : null,
             diagnosisPrincipal: dto.diagnosisPrincipal,
             diagnosesRelated: dto.diagnosesRelated ?? [],
@@ -412,9 +431,12 @@ export class InabilityRegistrationService {
             companyDays: calculation.payment.companyDays,
             entityDays: calculation.payment.entityDays,
             pensionFundDays: calculation.payment.pensionFundDays,
-            companyAmount: companyAmount(dto.ibc, calculation.payment.companyDays),
-            recoveryStatus: initialRecoveryStatus(calculation.payment),
-            approvedAmount: approvedTotal > 0 ? approvedTotal : null,
+            companyAmount: calculation.amounts?.company ?? null,
+            companyApprovedAmount: dto.companyApprovedAmount ?? null,
+            entityAmount: calculation.amounts?.recoverable ?? null,
+            recoveryStatus: filedOnRegister ? 'FILED' : initialStatus,
+            // Si la empresa asume todos los días no hay valor aprobado por la EPS/ARL
+            approvedAmount: approvedTotal > 0 && owedDays(calculation.payment)! > 0 ? approvedTotal : null,
             filingDeadline: calculation.filingDeadline ? toColombianDateOnly(calculation.filingDeadline) : null,
             documentPath,
             documentName: pending.originalName,
@@ -423,6 +445,23 @@ export class InabilityRegistrationService {
             observation: dto.observation ?? null,
           },
         });
+        // El radicado del certificado ya se hizo ante la entidad: queda en el historial
+        if (filedOnRegister) {
+          await tx.inabilityFollowUp.create({
+            data: {
+              id_inability: row.id,
+              type: 'FILING',
+              eventDate: filing.value ?? getColombianToday(),
+              recoveryStatus: 'FILED',
+              filingNumber: dto.entityFilingNumber,
+              description: 'Radicado registrado con la incapacidad',
+              id_user,
+            },
+          });
+        }
+        // Cierra la gestión de atención médica abierta del trabajador
+        await this.medicalAttention.closeForInability(tx, dto.id_worker, row.id, end, id_user);
+        return row;
       });
     } catch (error) {
       await this.storage.remove(documentPath);
@@ -434,9 +473,36 @@ export class InabilityRegistrationService {
     }
 
     await this.storage.discardTemp(dto.fileToken);
+    if (pending.receptionId) {
+      await this.prisma.inabilityReception.updateMany({
+        where: { id: pending.receptionId, status: 'PENDING' },
+        data: { status: 'REGISTERED', id_inability: created.id, id_reviewed_by: id_user, reviewedAt: new Date() },
+      });
+    }
     // Estado DISABLE del trabajador si la incapacidad está vigente hoy
     await this.inabilityService.syncWorkerDisableState(dto.id_worker);
     return { inability: created, calculation };
+  }
+
+  /**
+   * Fecha de radicación: obligatoria si hay radicado; no futura ni anterior a la
+   * expedición (o al inicio, si no hay expedición).
+   */
+  private filingDate(dto: { entityFilingNumber?: string; entityFilingDate?: string; issueDate?: string }, start: Date) {
+    if (!dto.entityFilingNumber) return { value: null };
+    if (!dto.entityFilingDate) {
+      return { error: { status: 400, message: 'entityFilingDate is required when entityFilingNumber is sent' } as ServiceError };
+    }
+    const value = toColombianDateOnly(dto.entityFilingDate);
+    if (value > getColombianToday()) {
+      return { error: { status: 400, message: 'entityFilingDate cannot be in the future' } as ServiceError };
+    }
+    const issue = dto.issueDate ? toColombianDateOnly(dto.issueDate) : null;
+    const earliest = issue && issue < start ? issue : start;
+    if (value < earliest) {
+      return { error: { status: 400, message: 'entityFilingDate cannot be before the issue or start date of the inability' } as ServiceError };
+    }
+    return { value };
   }
 
   /** EPS del certificado (obligatoria salvo origen laboral). Al editar se admite la que ya tenía aunque esté inactiva */
@@ -499,6 +565,8 @@ export class InabilityRegistrationService {
       } as ServiceError;
     }
 
+    const filing = this.filingDate(dto, start);
+    if (filing.error) return filing.error;
     const id_eps = await this.resolveEps(dto, current.id_eps);
     if (id_eps !== null && typeof id_eps === 'object') return id_eps;
     const id_arl = dto.origin === 'LABOR' ? (contract?.company?.arl?.id ?? null) : null;
@@ -516,6 +584,7 @@ export class InabilityRegistrationService {
       certificateNumber: dto.certificateNumber ?? null,
       authorizationNumber: dto.authorizationNumber ?? null,
       entityFilingNumber: dto.entityFilingNumber ?? null,
+      entityFilingDate: filing.value,
       issueDate: dto.issueDate ? toColombianDateOnly(dto.issueDate) : null,
       diagnosisPrincipal: dto.diagnosisPrincipal,
       diagnosesRelated: dto.diagnosesRelated ?? [],
@@ -535,8 +604,11 @@ export class InabilityRegistrationService {
       companyDays: calculation.payment.companyDays,
       entityDays: calculation.payment.entityDays,
       pensionFundDays: calculation.payment.pensionFundDays,
-      companyAmount: companyAmount(dto.ibc, calculation.payment.companyDays),
-      approvedAmount: dto.approvedAmount ?? null,
+      companyAmount: calculation.amounts?.company ?? null,
+      companyApprovedAmount: dto.companyApprovedAmount ?? null,
+      entityAmount: calculation.amounts?.recoverable ?? null,
+      // Si la empresa asume todos los días no hay valor aprobado por la EPS/ARL
+      approvedAmount: owedDays(calculation.payment)! > 0 ? (dto.approvedAmount ?? null) : null,
       filingDeadline: calculation.filingDeadline ? toColombianDateOnly(calculation.filingDeadline) : null,
       observation: dto.observation ?? null,
     };
@@ -566,15 +638,44 @@ export class InabilityRegistrationService {
         paid._sum.days ?? 0,
         Number(paid._sum.amount ?? 0),
         owedDays(calculation.payment),
-        dto.approvedAmount ?? null,
+        dto.approvedAmount ?? calculation.amounts?.recoverable ?? null,
       );
     }
+    // Si se digita el radicado y aún no se había radicado, queda Radicada con su evento
+    const hasFiling = await this.prisma.inabilityFollowUp.count({ where: { id_inability: id, type: 'FILING', voidedAt: null } });
+    // El evento automático de radicación sigue al radicado y la fecha que se editen en los datos
+    const autoFiling = await this.prisma.inabilityFollowUp.findFirst({
+      where: { id_inability: id, type: 'FILING', voidedAt: null, description: 'Radicado registrado con la incapacidad' },
+      select: { id: true },
+    });
+    const onlyAutoFiling = !!autoFiling && hasFiling === 1;
+    const filedNow = !!dto.entityFilingNumber && !hasFiling && recoveryStatus === 'PENDING';
+    if (filedNow) recoveryStatus = 'FILED';
 
     const updated: any = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`LOCK TABLE "Inability" IN SHARE ROW EXCLUSIVE MODE`;
       const conflict = await this.findConflict(tx, input, start, end, id_eps, id_arl, id);
       if (conflict) return conflict;
       const row = await tx.inability.update({ where: { id }, data: { ...data, recoveryStatus } });
+      if (onlyAutoFiling && dto.entityFilingNumber && filing.value) {
+        await tx.inabilityFollowUp.update({
+          where: { id: autoFiling!.id },
+          data: { eventDate: filing.value, filingNumber: dto.entityFilingNumber },
+        });
+      }
+      if (filedNow) {
+        await tx.inabilityFollowUp.create({
+          data: {
+            id_inability: id,
+            type: 'FILING',
+            eventDate: filing.value ?? getColombianToday(),
+            recoveryStatus: 'FILED',
+            filingNumber: dto.entityFilingNumber,
+            description: 'Radicado registrado con la incapacidad',
+            id_user,
+          },
+        });
+      }
       if (changed.length) {
         await tx.inabilityFollowUp.create({
           data: {
@@ -642,11 +743,9 @@ export class InabilityRegistrationService {
     if (!inability || (role !== 'SUPERADMIN' && siteId !== undefined && inability.worker.id_site !== siteId)) {
       return { status: 404, message: `Inability with id ${id} not found` } as ServiceError;
     }
-    const path = inability.documentPath ? this.storage.resolve(inability.documentPath) : null;
-    if (!path || !(await this.storage.exists(path))) {
-      return { status: 404, message: `Inability ${id} has no certificate file` } as ServiceError;
-    }
-    return { path, name: inability.documentName ?? `incapacidad-${id}` };
+    const buffer = inability.documentPath ? await this.storage.read(inability.documentPath) : null;
+    if (!buffer) return { status: 404, message: `Inability ${id} has no certificate file` } as ServiceError;
+    return { buffer, name: inability.documentName ?? `incapacidad-${id}` };
   }
 }
 

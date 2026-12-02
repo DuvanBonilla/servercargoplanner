@@ -27,7 +27,7 @@ export class InabilityPreviewEntity {
     nullable: true,
     example: {
       id: 12,
-      contractType: 'FIXED_3_MONTHS',
+      contractType: 'FIXED_3_MONTHS_RENEWABLE',
       workerType: 'OPERATIVE',
       startDate: '2026-09-01',
       endDate: '2026-11-30',

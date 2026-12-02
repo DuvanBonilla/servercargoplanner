@@ -14,7 +14,7 @@ import { PrismaModule } from 'src/prisma/prisma.module';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { InabilityModule } from 'src/inability/inability.module';
 import { CertificateStorageService } from 'src/inability/service/certificate-storage.service';
-import { calculatePayment } from 'src/inability/inability-rules';
+import { calculatePayment, paymentAmounts } from 'src/inability/inability-rules';
 
 let failures = 0;
 function check(label: string, cond: boolean, detail?: any) {
@@ -35,6 +35,16 @@ function rules() {
   const base = { startDate: new Date('2026-03-01T00:00:00Z'), chainRootStart: null, contractDays: 200 };
   let p = calculatePayment({ ...base, origin: 'GENERAL', days: 5, classification: 'INITIAL', chainDaysBefore: 0 });
   check('reglas: general inicial -> empresa 2, EPS 3', p.companyDays === 2 && p.entityDays === 3, p);
+  let v = paymentAmounts(p, 'GENERAL', 3000000, 1750905);
+  check('valores: días 1-90 al 66,67 % del IBC diario', v.company === 133340 && v.entity === 200010, v);
+  v = paymentAmounts(p, 'GENERAL', 1750905, 1750905);
+  check('valores: nunca por debajo del SMMLV diario', v.company === 116727 && v.entity === 175090.5, v);
+  const cross = calculatePayment({ ...base, origin: 'GENERAL', days: 4, classification: 'EXTENSION', chainDaysBefore: 88, chainRootStart: new Date('2025-12-01T00:00:00Z') });
+  v = paymentAmounts(cross, 'GENERAL', 6000000, 1750905);
+  check('valores: el día 91 pasa al 50 %', cross.segments.length === 2 && cross.segments[1].percent === 50 && v.entity === 2 * 133340 + 2 * 100000, { segments: cross.segments, v });
+  const labor = calculatePayment({ ...base, origin: 'LABOR', days: 3, classification: 'INITIAL', chainDaysBefore: 0 });
+  v = paymentAmounts(labor, 'LABOR', 3000000, 1750905);
+  check('valores: laboral al 100 %', v.company === 100000 && v.entity === 200000, v);
   p = calculatePayment({ ...base, origin: 'LABOR', days: 5, classification: 'INITIAL', chainDaysBefore: 0 });
   check('reglas: laboral inicial -> empresa 1, ARL 4', p.companyDays === 1 && p.entityDays === 4 && p.entity === 'ARL', p);
   p = calculatePayment({ ...base, origin: 'MATERNITY', days: 126, classification: 'INITIAL', chainDaysBefore: 0, contractDays: 3 });
@@ -88,6 +98,7 @@ async function main() {
 
   const seqs = {
     Inability: await seq(prisma, 'Inability'),
+    InabilityFollowUp: await seq(prisma, 'InabilityFollowUp'),
     WorkerContract: await seq(prisma, 'WorkerContract'),
     MinimumWage: await seq(prisma, 'MinimumWage'),
   };
@@ -181,7 +192,14 @@ async function main() {
     check('los rechazos no consumen ids', (await seq(prisma, 'Inability')) === seqBefore, { before: seqBefore, after: await seq(prisma, 'Inability') });
 
     const tokenA = await upload(worker.dni);
-    r = await http().post(reg).set(token('GH')).send(body(tokenA));
+    // Fecha de radicación: obligatoria con el radicado, no futura ni anterior a la incapacidad
+    r = await http().post(reg).set(token('GH')).send(body(tokenA, { entityFilingNumber: 'RAD-TEST-A' }));
+    check('radicado sin fecha de radicación -> 400', r.status === 400 && /entityFilingDate is required/.test(r.body.message), r.body);
+    r = await http().post(reg).set(token('GH')).send(body(tokenA, { entityFilingNumber: 'RAD-TEST-A', entityFilingDate: '2099-01-01' }));
+    check('fecha de radicación futura -> 400', r.status === 400 && /cannot be in the future/.test(r.body.message), r.body);
+    r = await http().post(reg).set(token('GH')).send(body(tokenA, { entityFilingNumber: 'RAD-TEST-A', entityFilingDate: '2026-02-20' }));
+    check('fecha de radicación antes de la incapacidad -> 400', r.status === 400 && /cannot be before/.test(r.body.message), r.body);
+    r = await http().post(reg).set(token('GH')).send(body(tokenA, { entityFilingNumber: 'RAD-TEST-A', entityFilingDate: '2026-03-04' }));
     const a = r.body.inability;
     if (a?.id) created.push(a.id);
     if (a?.documentPath) files.push(a.documentPath);
@@ -189,11 +207,22 @@ async function main() {
       r.status === 201 && a.type === 'INITIAL' && a.days === 5 && a.companyDays === 2 && a.entityDays === 3 && a.diagnosisPrincipal === 'M545', r.body);
     check('registro A: copia contrato, empresa, EPS e IBC',
       a?.id_contract === contract.id && a?.id_company === company.id && a?.id_eps === eps.id && a?.ibc === 1750905 && a?.documentCheck === 'MATCH');
+    check('registro A: valores de empresa y EPS según la tabla', Number(a?.companyAmount) === 116727 && Number(a?.entityAmount) === 175090.5, a);
+    const filingA = a?.id ? await prisma.inabilityFollowUp.findFirst({ where: { id_inability: a.id, type: 'FILING' } }) : null;
+    check('registro A: con radicado queda Radicada y en el historial con la fecha de radicación',
+      a?.recoveryStatus === 'FILED' && filingA?.filingNumber === 'RAD-TEST-A' &&
+        filingA?.eventDate.toISOString().slice(0, 10) === '2026-03-04' && String(a?.entityFilingDate).startsWith('2026-03-04'),
+      { status: a?.recoveryStatus, filingA, date: a?.entityFilingDate });
     check('registro A: id consecutivo (sin huecos)', a?.id === Number(seqBefore.split('/')[0]) + (seqBefore.endsWith('true') ? 1 : 0), { id: a?.id, seqBefore });
     check('registro A: archivo guardado y token consumido',
       !!a?.documentPath && existsSync(storage.resolve(a.documentPath)!) && (await storage.readTemp(tokenA)) === null);
 
     r = await http().post(reg).set(token('GH')).send(body(notRead, { documentConfirmed: true, certificateNumber: 'TEST-0002' }));
+    // Si por un fallo previo se registrara, se limpia igual al final
+    if (r.body.inability?.id) {
+      created.push(r.body.inability.id);
+      if (r.body.inability.documentPath) files.push(r.body.inability.documentPath);
+    }
     check('fechas superpuestas -> 409 OVERLAP', r.status === 409 && r.body.code === 'OVERLAP', r.body);
     r = await http().post(reg).set(token('GH')).send(body(notRead, { documentConfirmed: true, startDate: '2026-05-01', endDate: '2026-05-02' }));
     check('certificado duplicado -> 409 DUPLICATE_CERTIFICATE', r.status === 409 && r.body.code === 'DUPLICATE_CERTIFICATE', r.body);

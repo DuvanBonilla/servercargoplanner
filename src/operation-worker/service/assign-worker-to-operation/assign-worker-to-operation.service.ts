@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { ValidationWorkerService } from 'src/common/validation/services/validation-worker/validation-worker.service';
 import { ValidationService } from 'src/common/validation/validation.service';
 import { AssignWorkersDto } from 'src/operation-worker/dto/assign-workers.dto';
@@ -24,6 +24,23 @@ export class AssignWorkerToOperationService {
     id_subsite?: number | null,
     id_site?: number | null,
   ) {
+    // Trabajadores en gestión de atención médica no se pueden asignar (la app móvil
+    // puede mostrarlos como disponibles si no conoce el estado: se bloquea aquí)
+    const requestedIds = [
+      ...(assignWorkersDto.workerIds ?? []),
+      ...(assignWorkersDto.workersWithSchedule ?? []).flatMap((g) => g.workerIds ?? []),
+    ];
+    if (requestedIds.length) {
+      const blocked = await this.prisma.worker.findMany({
+        where: { id: { in: requestedIds }, status: 'MEDICAL_ATTENTION' },
+        select: { id: true, name: true },
+      });
+      if (blocked.length) {
+        throw new ConflictException(
+          `Workers in medical attention cannot be assigned: ${blocked.map((w) => `${w.name} (${w.id})`).join(', ')}`,
+        );
+      }
+    }
     try {
       const {
         id_operation,
