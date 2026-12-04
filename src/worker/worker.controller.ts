@@ -256,7 +256,7 @@ async create(
   }
 
   @Post(':id/contracts')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Worker contracts')
   @ApiOperation({
     summary: 'Create worker contract',
@@ -265,7 +265,7 @@ async create(
       'if omitted, the calculated one is used (FIXED_13_WEEKS, FIXED_3_MONTHS_RENEWABLE, APPRENTICESHIP). ' +
       'OBRA_LABOR requires endDate (maximum 1 year) and INDEFINITE does not accept it. It cannot overlap another contract of the same worker: close the current one first by setting its endDate. ' +
       'It never reactivates the worker: a DEACTIVATED worker only accepts finished contracts (endDate before today and not after its retirement date). ' +
-      'The dateRetierment of the worker is synced with the endDate of the latest contract. Roles: SUPERADMIN, ADMIN, GH.',
+      'The dateRetierment of the worker is synced with the endDate of the latest contract. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', type: Number, example: 128, description: 'Worker id' })
   @ApiResponse({ status: 201, description: 'Contract created', type: WorkerContractEntity })
@@ -329,13 +329,13 @@ async create(
   }
 
   @Post(':id/contracts/:contractId/renew')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Worker contracts')
   @ApiOperation({
     summary: 'Renew worker contract',
     description:
       'Registers a new contract starting the day after the endDate of the renewed one, with the same company, worker type and contractType. ' +
-      'If endDate is omitted, the date calculated for the contractType is used. Roles: SUPERADMIN, ADMIN, GH.',
+      'If endDate is omitted, the date calculated for the contractType is used. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', type: Number, example: 128, description: 'Worker id' })
   @ApiParam({ name: 'contractId', type: Number, example: 1, description: 'Contract to renew' })
@@ -359,14 +359,14 @@ async create(
   }
 
   @Patch(':id/contracts/:contractId')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiTags('Worker contracts')
   @ApiOperation({
     summary: 'Update worker contract',
     description:
       'Updates company, dates, worker type or contractType of a contract of the worker. Setting endDate closes the contract (also INDEFINITE ones). ' +
       'endDate cannot exceed the maximum of its contractType (use renew instead), except APPRENTICESHIP contracts, whose endDate can only be extended by GH. ' +
-      'Also used to complete legacy contracts. Roles: SUPERADMIN, ADMIN, GH.',
+      'Also used to complete legacy contracts. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', type: Number, example: 128, description: 'Worker id' })
   @ApiParam({ name: 'contractId', type: Number, example: 1 })
@@ -465,7 +465,7 @@ async findById(
 }
 
   @Patch(':id')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.RECEPTION)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA, Role.RECEPTION)
 async update(
   @Param('id', ParseIntPipe) id: number,
   @Body() updateWorkerDto: UpdateWorkerDto,
@@ -506,7 +506,7 @@ async update(
 }
  //remove worker
  @Delete(':id')
- @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.RECEPTION)
+ @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA, Role.RECEPTION)
 async remove(
   @Param('id', ParseIntPipe) id: number,
   @CurrentUser('siteId') siteId: number,

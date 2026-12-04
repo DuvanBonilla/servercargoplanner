@@ -49,7 +49,7 @@ export interface ContractFilters {
 }
 
 const ENTITY = 'CONTRACT';
-const ALERT_ROLES: Role[] = [Role.GH, Role.SUPERADMIN];
+const ALERT_ROLES: Role[] = [Role.GH, Role.NOMINA, Role.SUPERADMIN];
 const ALLOWED_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
 const ROLE_SITE_FREE = 'SUPERADMIN';
 
@@ -496,7 +496,7 @@ export class ContractTrackingService {
         );
         await tx.contractPeriod.update({ where: { id: period.id }, data: { alertedAt: new Date() } });
       });
-      const recipients = await this.notifications.recipients([Role.GH], contract.worker.id_site);
+      const recipients = await this.notifications.recipients([Role.GH, Role.NOMINA], contract.worker.id_site);
       void this.mail.send(
         recipients.map((r) => r.email),
         `Carta de terminación por entregar - ${contract.worker.name}`,

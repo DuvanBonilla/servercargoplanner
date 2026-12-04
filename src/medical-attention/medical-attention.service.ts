@@ -17,8 +17,8 @@ import { CloseMedicalAttentionDto, CreateMedicalAttentionDto, FilterMedicalAtten
 export type Viewer = { userId: number; role: string; siteId?: number | null };
 type ServiceError = { status: number; message: string };
 
-/** El rol que recibe todos los casos de la sede; el supervisor a cargo se notifica por nombre */
-const NOTIFY_ROLES: Role[] = [Role.GH];
+/** Los roles que reciben todos los casos de la sede (Nómina trabaja igual que GH); el supervisor a cargo se notifica por nombre */
+const NOTIFY_ROLES: Role[] = [Role.GH, Role.NOMINA];
 const REPORTABLE_STATUSES = ['AVALIABLE', 'ASSIGNED'];
 const ENTITY = 'MEDICAL_ATTENTION';
 const CLOSE_LABELS: Record<MedicalAttentionCloseReason, string> = {

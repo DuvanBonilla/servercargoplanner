@@ -590,11 +590,11 @@ export class WorkerContractService {
           if (type !== 'INDEFINITE' && !relocated && !end) {
             return { status: 400, message: `endDate is required for ${type} contracts` };
           }
-          // Aprendizaje: solo GH puede extender la terminación (incluso más allá de 1 año)
+          // Aprendizaje: solo GH o Nómina pueden extender la terminación (incluso más allá de 1 año)
           const extendsApprenticeship =
             type === 'APPRENTICESHIP' && end && (!contract.endDate || end > contract.endDate);
-          if (extendsApprenticeship && role !== 'GH') {
-            return { status: 403, message: 'Only GH can extend the endDate of an APPRENTICESHIP contract' };
+          if (extendsApprenticeship && role !== 'GH' && role !== 'NOMINA') {
+            return { status: 403, message: 'Only GH or NOMINA can extend the endDate of an APPRENTICESHIP contract' };
           }
           const max = maxEndDate(type, start);
           if (type !== 'APPRENTICESHIP' && !relocated && max && end && end > max) {

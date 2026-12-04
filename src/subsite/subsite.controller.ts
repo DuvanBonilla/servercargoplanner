@@ -7,6 +7,7 @@ import {
   Param,
   Delete,
   UseInterceptors,
+  UseGuards,
 } from '@nestjs/common';
 import { SubsiteService } from './subsite.service';
 import { CreateSubsiteDto } from './dto/create-subsite.dto';
@@ -17,11 +18,15 @@ import { Role } from '@prisma/client';
 import { ParseIntPipe } from 'src/pipes/parse-int/parse-int.pipe';
 import { ApiBearerAuth } from '@nestjs/swagger';
 import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
+import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/auth/guards/roles.guard';
 
 @Controller('subsite')
+// Sin estos guards los @Roles no se aplicaban y la API respondía sin token
+@UseGuards(JwtAuthGuard, RolesGuard)
 @UseInterceptors(SiteInterceptor)
 @ApiBearerAuth('access-token')
-@Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.SUPERVISOR, Role.PROGRAMMER, Role.RECEPTION)
+@Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA, Role.SUPERVISOR, Role.PROGRAMMER, Role.RECEPTION)
 export class SubsiteController {
   constructor(private readonly subsiteService: SubsiteService) {}
 

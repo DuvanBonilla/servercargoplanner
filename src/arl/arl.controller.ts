@@ -39,11 +39,11 @@ export class ArlController {
   constructor(private readonly arlService: ArlService) {}
 
   @Post()
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Create ARL',
     description:
-      'Creates an ARL. The name is stored in uppercase and the NIT without dots or spaces. Roles: SUPERADMIN, ADMIN, GH.',
+      'Creates an ARL. The name is stored in uppercase and the NIT without dots or spaces. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiResponse({ status: 201, description: 'ARL created', type: ArlEntity })
   @ApiResponse({ status: 400, description: 'Invalid data (empty name or malformed NIT)' })
@@ -87,10 +87,10 @@ export class ArlController {
   }
 
   @Patch(':id')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Update ARL',
-    description: 'Updates name, NIT or status. To retire an ARL that is in use, set status to INACTIVE. Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Updates name, NIT or status. To retire an ARL that is in use, set status to INACTIVE. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiResponse({ status: 200, description: 'ARL updated', type: ArlEntity })
@@ -111,10 +111,10 @@ export class ArlController {
   }
 
   @Delete(':id')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Delete ARL',
-    description: 'Deletes the ARL if it is not in use; if it is referenced it returns 409 and must be set to INACTIVE. Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Deletes the ARL if it is not in use; if it is referenced it returns 409 and must be set to INACTIVE. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiResponse({ status: 200, description: 'ARL deleted', type: ArlEntity })

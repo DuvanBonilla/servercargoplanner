@@ -35,10 +35,10 @@ export class Cie10Controller {
   }
 
   @Get()
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Search CIE-10 diagnoses',
-    description: 'Searches by code (prefix, e.g. M54) or by name (contains, without accents). Codes first. Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Searches by code (prefix, e.g. M54) or by name (contains, without accents). Codes first. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiQuery({ name: 'search', required: true, example: 'lumbago', description: 'Code or name, at least 2 characters' })
   @ApiQuery({ name: 'limit', required: false, example: 20, description: 'Maximum results (up to 50)' })
@@ -48,10 +48,10 @@ export class Cie10Controller {
   }
 
   @Get('codes')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Get CIE-10 names by code',
-    description: 'Names of the given codes. Codes that are not in the catalog are left out. Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Names of the given codes. Codes that are not in the catalog are left out. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiQuery({ name: 'codes', required: true, example: 'M545,S400', description: 'Comma-separated codes (up to 100)' })
   @ApiResponse({ status: 200, description: 'Diagnoses found', schema: { example: EXAMPLE } })
@@ -60,8 +60,8 @@ export class Cie10Controller {
   }
 
   @Get('summary')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
-  @ApiOperation({ summary: 'CIE-10 catalog size', description: 'Number of codes loaded, by source. Roles: SUPERADMIN, ADMIN, GH.' })
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
+  @ApiOperation({ summary: 'CIE-10 catalog size', description: 'Number of codes loaded, by source. Roles: SUPERADMIN, ADMIN, GH, NOMINA.' })
   @ApiResponse({ status: 200, description: 'Catalog size', schema: { example: { total: 12000, sources: [{ source: 'TablaReferencia_CIE10.xlsx', codes: 12000 }] } } })
   summary() {
     return this.cie10Service.count();

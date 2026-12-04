@@ -66,7 +66,7 @@ if (typeof createAreaDto.id_subsite === 'undefined' || createAreaDto.id_subsite 
   }
 
  @Get()
-  @Roles(Role.SUPERADMIN, Role.SUPERVISOR, Role.PROGRAMMER, Role.ADMIN, Role.GH, Role.RECEPTION)
+  @Roles(Role.SUPERADMIN, Role.SUPERVISOR, Role.PROGRAMMER, Role.ADMIN, Role.GH, Role.RECEPTION, Role.NOMINA)
   @ApiQuery({ 
     name: 'id_subsite', 
     required: false, 
@@ -84,8 +84,8 @@ if (typeof createAreaDto.id_subsite === 'undefined' || createAreaDto.id_subsite 
     let effectiveSubsiteId: number | undefined = subsiteId;
     let effectiveSiteId: number | undefined = siteId;
     
-    // Para SUPERADMIN y GH: permitir seleccionar cualquier subsede
-    if (userRole === Role.SUPERADMIN || userRole === Role.GH || userRole === Role.SUPERVISOR || userRole === Role.PROGRAMMER || userRole === Role.ADMIN || userRole === Role.RECEPTION) {
+    // Para SUPERADMIN y GH (y Nómina): permitir seleccionar cualquier subsede
+    if (userRole === Role.SUPERADMIN || userRole === Role.GH || userRole === Role.NOMINA || userRole === Role.SUPERVISOR || userRole === Role.PROGRAMMER || userRole === Role.ADMIN || userRole === Role.RECEPTION) {
       if (querySubsiteId !== undefined && querySubsiteId !== null) {
         // Si especifican una subsede diferente, usarla
         effectiveSubsiteId = querySubsiteId;

@@ -31,7 +31,7 @@ import {
   NoticeFilter,
 } from './contract-tracking.service';
 
-const ROLES = [Role.SUPERADMIN, Role.ADMIN, Role.GH];
+const ROLES = [Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA];
 const TYPES = Object.values(ContractType);
 
 const PERIOD_EXAMPLE = {
@@ -125,7 +125,7 @@ export class ContractController {
       'Contracts of the user site (SUPERADMIN: all, or id_site), ordered by what expires first. nextExpiry is the current period ' +
       '("Periodo 2 de 4") of a FIXED_3_MONTHS_RENEWABLE contract, otherwise the contract end. Each period has the state of its ' +
       'termination letter: UPCOMING, DUE (from 1 month before the period ends), MISSING (period ended without letter), DELIVERED, CANCELLED. ' +
-      'Roles: SUPERADMIN, ADMIN, GH.',
+      'Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiQuery({ name: 'search', required: false, description: 'Worker name or document', example: '1000000001' })
   @ApiQuery({ name: 'id_site', required: false, example: 1, description: 'Only SUPERADMIN; other roles see their site' })
@@ -154,7 +154,7 @@ export class ContractController {
   @Roles(...ROLES)
   @ApiOperation({
     summary: 'Download the contracts list as Excel',
-    description: 'Same filters as GET /contracts, without pagination. Sheet "Contratos" and sheet "Periodos". Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Same filters as GET /contracts, without pagination. Sheet "Contratos" and sheet "Periodos". Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiQuery({ name: 'search', required: false })
   @ApiQuery({ name: 'id_site', required: false })
@@ -192,7 +192,7 @@ export class ContractController {
 
   @Get(':id')
   @Roles(...ROLES)
-  @ApiOperation({ summary: 'Get a contract with its periods', description: 'Roles: SUPERADMIN, ADMIN, GH.' })
+  @ApiOperation({ summary: 'Get a contract with its periods', description: 'Roles: SUPERADMIN, ADMIN, GH, NOMINA.' })
   @ApiParam({ name: 'id', example: 12 })
   @ApiResponse({ status: 200, description: 'Contract', schema: { example: ROW_EXAMPLE } })
   @ApiResponse({ status: 404, description: 'Contract not found' })
@@ -212,7 +212,7 @@ export class ContractController {
     description:
       'GH delivers the termination letter to the employee 1 month before the period ends and uploads the letter signed by the employee. ' +
       'It is stored in SharePoint (Contratos / Site / Document) and the archive area (ARCHIVE_EMAIL, default archivo@cargoban.com) is ' +
-      'notified by email to file it (informative only). Registering again replaces the letter. Roles: SUPERADMIN, ADMIN, GH.',
+      'notified by email to file it (informative only). Registering again replaces the letter. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiConsumes('multipart/form-data')
   @ApiBody({
@@ -249,7 +249,7 @@ export class ContractController {
 
   @Get(':id/periods/:number/notice')
   @Roles(...ROLES)
-  @ApiOperation({ summary: 'Download the signed termination letter of a period', description: 'Roles: SUPERADMIN, ADMIN, GH.' })
+  @ApiOperation({ summary: 'Download the signed termination letter of a period', description: 'Roles: SUPERADMIN, ADMIN, GH, NOMINA.' })
   @ApiParam({ name: 'id', example: 12 })
   @ApiParam({ name: 'number', example: 2 })
   @ApiResponse({ status: 200, description: 'Signed letter file' })

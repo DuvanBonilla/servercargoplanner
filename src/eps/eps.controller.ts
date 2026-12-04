@@ -39,11 +39,11 @@ export class EpsController {
   constructor(private readonly epsService: EpsService) {}
 
   @Post()
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Create EPS',
     description:
-      'Creates an EPS. The name is stored in uppercase and the NIT without dots or spaces. Roles: SUPERADMIN, ADMIN, GH.',
+      'Creates an EPS. The name is stored in uppercase and the NIT without dots or spaces. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiResponse({ status: 201, description: 'EPS created', type: EpsEntity })
   @ApiResponse({ status: 400, description: 'Invalid data (empty name or malformed NIT)' })
@@ -87,10 +87,10 @@ export class EpsController {
   }
 
   @Patch(':id')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Update EPS',
-    description: 'Updates name, NIT or status. To retire an EPS that is in use, set status to INACTIVE. Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Updates name, NIT or status. To retire an EPS that is in use, set status to INACTIVE. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiResponse({ status: 200, description: 'EPS updated', type: EpsEntity })
@@ -111,10 +111,10 @@ export class EpsController {
   }
 
   @Delete(':id')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Delete EPS',
-    description: 'Deletes the EPS if it is not in use; if it is referenced it returns 409 and must be set to INACTIVE. Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Deletes the EPS if it is not in use; if it is referenced it returns 409 and must be set to INACTIVE. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiResponse({ status: 200, description: 'EPS deleted', type: EpsEntity })

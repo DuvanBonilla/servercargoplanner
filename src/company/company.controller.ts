@@ -40,11 +40,11 @@ export class CompanyController {
   constructor(private readonly companyService: CompanyService) {}
 
   @Post()
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Create company',
     description:
-      'Creates a company with its current ARL (optional). The name is stored in uppercase and the NIT without dots or spaces. Roles: SUPERADMIN, ADMIN, GH.',
+      'Creates a company with its current ARL (optional). The name is stored in uppercase and the NIT without dots or spaces. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiResponse({ status: 201, description: 'Company created', type: CompanyEntity })
   @ApiResponse({ status: 400, description: 'Invalid data (empty name, malformed NIT or ARL not ACTIVE)' })
@@ -93,10 +93,10 @@ export class CompanyController {
   }
 
   @Patch(':id')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Update company',
-    description: 'Updates name, NIT, status or current ARL. To retire a company that is in use, set status to INACTIVE. Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Updates name, NIT, status or current ARL. To retire a company that is in use, set status to INACTIVE. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiResponse({ status: 200, description: 'Company updated', type: CompanyEntity })
@@ -120,10 +120,10 @@ export class CompanyController {
   }
 
   @Delete(':id')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Delete company',
-    description: 'Deletes the company if it is not in use; if it is referenced it returns 409 and must be set to INACTIVE. Roles: SUPERADMIN, ADMIN, GH.',
+    description: 'Deletes the company if it is not in use; if it is referenced it returns 409 and must be set to INACTIVE. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiResponse({ status: 200, description: 'Company deleted', type: CompanyEntity })

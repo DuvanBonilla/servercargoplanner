@@ -50,7 +50,7 @@ export class MedicalAttentionController {
   }
 
   @Post()
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.SUPERVISOR, Role.RECEPTION)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA, Role.SUPERVISOR, Role.RECEPTION)
   @ApiOperation({
     summary: 'Report a worker in medical attention',
     description:
@@ -58,7 +58,7 @@ export class MedicalAttentionController {
       'a notification goes to GH users of the worker site and to the supervisors in charge, and they are emailed (users with email). ' +
       'A SUPERVISOR reporter is the supervisor in charge; other roles must send supervisorIds, one or more (see GET /medical-attention/supervisors). ' +
       'The observation is required and the date is today (Colombia). pendingAssignments lists the operations the worker is still scheduled in. ' +
-      'Roles: SUPERADMIN, ADMIN, GH, SUPERVISOR, RECEPTION.',
+      'Roles: SUPERADMIN, ADMIN, GH, NOMINA, SUPERVISOR, RECEPTION.',
   })
   @ApiResponse({ status: 201, description: 'Case opened', schema: { example: { ...EXAMPLE, notificationId: 12, emailRecipients: 3, pendingAssignments: [] } } })
   @ApiResponse({ status: 400, description: 'Missing or too short observation, or missing/invalid supervisorIds' })
@@ -90,10 +90,10 @@ export class MedicalAttentionController {
   }
 
   @Get('supervisors')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.SUPERVISOR, Role.RECEPTION)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA, Role.SUPERVISOR, Role.RECEPTION)
   @ApiOperation({
     summary: 'Supervisors that can be notified',
-    description: 'Active SUPERVISOR users of the worker site, to choose who is notified when the reporter is not a supervisor. Roles: SUPERADMIN, ADMIN, GH, SUPERVISOR, RECEPTION.',
+    description: 'Active SUPERVISOR users of the worker site, to choose who is notified when the reporter is not a supervisor. Roles: SUPERADMIN, ADMIN, GH, NOMINA, SUPERVISOR, RECEPTION.',
   })
   @ApiQuery({ name: 'id_worker', required: true, example: 120 })
   @ApiResponse({ status: 200, description: 'Supervisors', schema: { example: [{ id: 60, name: 'NOMBRE DEL SUPERVISOR', email: 'supervisor@empresa.com' }] } })
@@ -123,14 +123,14 @@ export class MedicalAttentionController {
   }
 
   @Patch(':id/close')
-  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH)
+  @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.NOMINA)
   @ApiOperation({
     summary: 'Close a medical attention case',
     description:
       'GH closes the case when the worker came back without a certificate (or another reason, with a required observation). ' +
       'The worker goes back to AVALIABLE (or PERMISSION/DISABLE if one is active). Registering an inability closes the case automatically. ' +
       'Every close creates an INASSISTANCE fault (called attention) with the case data and notifies GH, the supervisors in charge and the reporter in Planner only (no email). ' +
-      'Roles: SUPERADMIN, ADMIN, GH.',
+      'Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', example: 4 })
   @ApiResponse({ status: 200, description: 'Case closed', schema: { example: { ...EXAMPLE, status: 'CLOSED', closeReason: 'RETURNED_TO_WORK' } } })

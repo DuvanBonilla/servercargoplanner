@@ -45,7 +45,7 @@ export class SiteInterceptor implements NestInterceptor {
           isAdmin: userRole === 'ADMIN',
           isSupervisor: userRole === 'SUPERVISOR' || userRole === 'RECEPTION',
           isProgrammer: userRole === 'PROGRAMMER',
-          isGH: userRole === 'GH' || userRole === 'RECEPTION',
+          isGH: userRole === 'GH' || userRole === 'NOMINA' || userRole === 'RECEPTION',
           
           // Métodos helper para generar filtros (sin aplicar automáticamente)
           getSiteFilter: () => userRole === 'SUPERADMIN' ? {} : { id_site: userSite },
