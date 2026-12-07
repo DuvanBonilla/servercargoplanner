@@ -92,7 +92,7 @@ export class InabilityReceptionController {
   @ApiResponse({ status: 201, description: 'Reception registered and Payroll notified', schema: { example: EXAMPLE } })
   @ApiResponse({ status: 400, description: 'Missing file, invalid worker or channel' })
   @ApiResponse({ status: 404, description: 'Worker not found' })
-  @ApiResponse({ status: 409, description: 'ALREADY_RECEIVED (same file) or WORKER_MISMATCH' })
+  @ApiResponse({ status: 409, description: 'ALREADY_RECEIVED (same file), WORKER_MISMATCH, or the worker is DISABLE (already incapacitated) or DEACTIVATED' })
   @ApiResponse({ status: 415, description: 'Unsupported file type' })
   @ApiResponse({ status: 422, description: 'The document is not an inability certificate' })
   @ApiResponse({ status: 503, description: 'Extraction service unavailable' })

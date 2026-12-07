@@ -26,6 +26,8 @@ const EXAMPLE = {
   closedAt: null,
   closedBy: null,
   closeReason: null,
+  closeReasonOther: null,
+  processType: null,
   closeObservation: null,
   inability: null,
 };
@@ -127,13 +129,14 @@ export class MedicalAttentionController {
   @ApiOperation({
     summary: 'Close a medical attention case',
     description:
-      'GH closes the case when the worker came back without a certificate (or another reason, with a required observation). ' +
+      'GH closes the case with a concept (WITHOUT_TRIAGE, WITH_TRIAGE, RETURNED_WITH_INABILITY or OTHER with reasonOther), ' +
+      'the process type (DISCIPLINARY / NON_DISCIPLINARY) and a required observation. ' +
       'The worker goes back to AVALIABLE (or PERMISSION/DISABLE if one is active). Registering an inability closes the case automatically. ' +
       'Every close creates an INASSISTANCE fault (called attention) with the case data and notifies GH, the supervisors in charge and the reporter in Planner only (no email). ' +
       'Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiParam({ name: 'id', example: 4 })
-  @ApiResponse({ status: 200, description: 'Case closed', schema: { example: { ...EXAMPLE, status: 'CLOSED', closeReason: 'RETURNED_TO_WORK' } } })
+  @ApiResponse({ status: 200, description: 'Case closed', schema: { example: { ...EXAMPLE, status: 'CLOSED', closeReason: 'WITHOUT_TRIAGE', processType: 'NON_DISCIPLINARY' } } })
   @ApiResponse({ status: 404, description: 'Case not found' })
   @ApiResponse({ status: 409, description: 'Case already closed' })
   async close(

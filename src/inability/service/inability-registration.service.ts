@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { CauseDisability, Prisma, TypeDisability } from '@prisma/client';
+import { CauseDisability, Notification, Prisma, TypeDisability } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import {
   formatColombianISODate,
@@ -391,6 +391,7 @@ export class InabilityRegistrationService {
     });
     const approvedTotal = Number(fields.approvedTotal?.value);
     let created: any;
+    let notices: Notification[] = [];
     try {
       created = await this.prisma.$transaction(async (tx) => {
         await tx.$executeRaw`LOCK TABLE "Inability" IN SHARE ROW EXCLUSIVE MODE`;
@@ -460,7 +461,7 @@ export class InabilityRegistrationService {
           });
         }
         // Cierra la gestión de atención médica abierta del trabajador
-        await this.medicalAttention.closeForInability(tx, dto.id_worker, row.id, end, id_user);
+        notices = await this.medicalAttention.closeForInability(tx, dto.id_worker, row.id, end, id_user);
         return row;
       });
     } catch (error) {
@@ -473,6 +474,7 @@ export class InabilityRegistrationService {
     }
 
     await this.storage.discardTemp(dto.fileToken);
+    this.medicalAttention.publish(notices);
     if (pending.receptionId) {
       await this.prisma.inabilityReception.updateMany({
         where: { id: pending.receptionId, status: 'PENDING' },

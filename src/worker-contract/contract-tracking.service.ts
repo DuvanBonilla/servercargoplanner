@@ -479,8 +479,8 @@ export class ContractTrackingService {
     for (const period of periods) {
       const { contract } = period;
       const ends = formatColombianDate(period.endDate);
-      await this.prisma.$transaction(async (tx) => {
-        await this.notifications.create(
+      const notice = await this.prisma.$transaction(async (tx) => {
+        const n = await this.notifications.create(
           {
             type: 'CONTRACT_NOTICE_DUE',
             title: 'Carta de terminación de contrato por entregar',
@@ -495,7 +495,9 @@ export class ContractTrackingService {
           tx,
         );
         await tx.contractPeriod.update({ where: { id: period.id }, data: { alertedAt: new Date() } });
+        return n;
       });
+      this.notifications.publish(notice);
       const recipients = await this.notifications.recipients([Role.GH, Role.NOMINA], contract.worker.id_site);
       void this.mail.send(
         recipients.map((r) => r.email),

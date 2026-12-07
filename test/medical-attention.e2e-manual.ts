@@ -183,26 +183,35 @@ async function main() {
     check('el aviso solo se envía una vez', (await service.sendReminders()) === 0);
 
     // Cierre manual: crea la falta de inasistencia
-    r = await http().patch(`/medical-attention/${caseId}/close`).set(supToken).send({ reason: 'RETURNED_TO_WORK', observation: 'Volvió a trabajar' });
+    r = await http().patch(`/medical-attention/${caseId}/close`).set(supToken).send({ reason: 'WITHOUT_TRIAGE', processType: 'NON_DISCIPLINARY', observation: 'Volvió a trabajar' });
     check('SUPERVISOR no cierra -> 403', r.status === 403, r.status);
-    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'RETURNED_TO_WORK' });
+    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'WITHOUT_TRIAGE', processType: 'NON_DISCIPLINARY' });
     check('cierre sin observación -> 400', r.status === 400, r.body);
-    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'INABILITY_REGISTERED', observation: 'Trajo incapacidad' });
-    check('motivo INABILITY_REGISTERED no es manual -> 400', r.status === 400, r.body);
-    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'RETURNED_TO_WORK', observation: 'Se presentó sin incapacidad' });
-    check('GH cierra -> CLOSED con quién y motivo',
-      r.status === 200 && r.body.status === 'CLOSED' && r.body.closedBy?.id === user.id && r.body.closeReason === 'RETURNED_TO_WORK' && r.body.days === 2, r.body);
+    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'INABILITY_REGISTERED', processType: 'NON_DISCIPLINARY', observation: 'Trajo incapacidad' });
+    check('concepto INABILITY_REGISTERED no es manual -> 400', r.status === 400, r.body);
+    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'RETURNED_TO_WORK', processType: 'NON_DISCIPLINARY', observation: 'Se presentó' });
+    check('concepto antiguo RETURNED_TO_WORK ya no se acepta -> 400', r.status === 400, r.body);
+    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'WITH_TRIAGE', observation: 'Se presentó' });
+    check('cierre sin tipo de proceso -> 400', r.status === 400, r.body);
+    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'OTHER', processType: 'DISCIPLINARY', observation: 'Se presentó' });
+    check('concepto OTHER sin texto -> 400', r.status === 400, r.body);
+    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH'))
+      .send({ reason: 'OTHER', reasonOther: 'Cita con medicina laboral', processType: 'DISCIPLINARY', observation: 'Se presentó sin incapacidad' });
+    check('GH cierra -> CLOSED con quién, concepto, texto y tipo de proceso',
+      r.status === 200 && r.body.status === 'CLOSED' && r.body.closedBy?.id === user.id && r.body.closeReason === 'OTHER' &&
+        r.body.closeReasonOther === 'Cita con medicina laboral' && r.body.processType === 'DISCIPLINARY' && r.body.days === 2, r.body);
     const fault = r.body.calledAttention?.id ? await prisma.calledAttention.findUnique({ where: { id: r.body.calledAttention.id } }) : null;
     const text = fault?.description ?? '';
     check('se registró la falta de inasistencia con la información del caso',
       fault?.type === 'INASSISTANCE' && fault.dni_worker === worker.dni && fault.id_user === user.id &&
-        /gestión de atención médica/.test(text) && /dolor de estómago/.test(text) && /Se presentó sin incapacidad/.test(text),
+        /gestión de atención médica/.test(text) && /dolor de estómago/.test(text) && /Se presentó sin incapacidad/.test(text) &&
+        /Cita con medicina laboral, proceso disciplinario/.test(text),
       fault);
     w = await prisma.worker.findUnique({ where: { id: worker.id } });
     check('trabajador vuelve a AVALIABLE y suma la falta', w?.status === 'AVALIABLE' && w.failures === worker.failures + 1, w);
     const closedNotice = await prisma.notification.findFirst({ where: { entityId: caseId, type: 'MEDICAL_ATTENTION_CLOSED' } });
     check('notifica el cierre a GH y al supervisor a cargo', closedNotice?.roles.join() === 'GH' && closedNotice.userIds.includes(sup.id), closedNotice);
-    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'OTHER', observation: 'Otra vez' });
+    r = await http().patch(`/medical-attention/${caseId}/close`).set(token('GH')).send({ reason: 'WITH_TRIAGE', processType: 'NON_DISCIPLINARY', observation: 'Otra vez' });
     check('cerrar de nuevo -> 409', r.status === 409, r.body);
     check('correo al abrir y al día siguiente, nunca al cerrar',
       mails.length === 2 && mails[0].startsWith('Gestión de atención médica -') && mails[1].includes('sin cerrar'), mails);
@@ -223,11 +232,11 @@ async function main() {
       try {
         await prisma.$transaction(async (tx) => {
           const old = await service.closeForInability(tx, worker.id, inability.id, addColombianDays(getColombianToday(), -1), user.id);
-          check('un certificado anterior al reporte no cierra el caso', old === 0, old);
+          check('un certificado anterior al reporte no cierra el caso', old.length === 0, old);
           const closed = await service.closeForInability(tx, worker.id, inability.id, getColombianToday(), user.id);
           const row = await tx.medicalAttention.findUnique({ where: { id: second }, include: { calledAttention: true } });
           check('registrar la incapacidad cierra el caso, la enlaza y crea la falta',
-            closed === 1 && row?.status === 'CLOSED' && row.closeReason === 'INABILITY_REGISTERED' && row.id_inability === inability.id &&
+            closed.length === 1 && row?.status === 'CLOSED' && row.closeReason === 'INABILITY_REGISTERED' && row.id_inability === inability.id &&
               row.calledAttention?.type === 'INASSISTANCE',
             row);
           throw rollback;
@@ -236,7 +245,7 @@ async function main() {
         if (e !== rollback) throw e;
       }
     }
-    await http().patch(`/medical-attention/${second}/close`).set(token('ADMIN')).send({ reason: 'OTHER', observation: 'Cierre de la prueba' });
+    await http().patch(`/medical-attention/${second}/close`).set(token('ADMIN')).send({ reason: 'RETURNED_WITH_INABILITY', processType: 'NON_DISCIPLINARY', observation: 'Cierre de la prueba' });
   } finally {
     await prisma.medicalAttention.deleteMany({ where: { id: { gt: before.attention } } });
     await prisma.notification.deleteMany({ where: { id: { gt: before.notification } } });

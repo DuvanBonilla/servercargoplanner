@@ -671,6 +671,10 @@ model MedicalAttention {
   id_closed_by     Int?
   closedBy         User?                        @relation("MedicalAttentionCloser", fields: [id_closed_by], references: [id])
   closeReason      MedicalAttentionCloseReason?
+  /// Texto del concepto cuando es OTHER
+  closeReasonOther String?
+  /// Disciplinario o no (cierre manual; null en cierres por incapacidad registrada)
+  processType      MedicalAttentionProcessType?
   closeObservation String?
   /// Incapacidad que cerró el caso
   id_inability     Int?
@@ -1147,9 +1151,21 @@ enum MedicalAttentionStatus {
 enum MedicalAttentionCloseReason {
   /// Se registró la incapacidad del trabajador
   INABILITY_REGISTERED
-  /// Volvió a trabajar sin certificado
+  /// Volvió a trabajar sin certificado (histórico: ya no se ofrece al cerrar)
   RETURNED_TO_WORK
+  /// Sin triaje
+  WITHOUT_TRIAGE
+  /// Con triaje
+  WITH_TRIAGE
+  /// Volvió con incapacidad (cierre manual; si se registra la incapacidad se usa INABILITY_REGISTERED)
+  RETURNED_WITH_INABILITY
+  /// Otro: el texto va en closeReasonOther
   OTHER
+}
+
+enum MedicalAttentionProcessType {
+  DISCIPLINARY
+  NON_DISCIPLINARY
 }
 
 enum NotificationType {

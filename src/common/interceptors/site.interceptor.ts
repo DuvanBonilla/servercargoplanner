@@ -56,7 +56,8 @@ export class SiteInterceptor implements NestInterceptor {
               // ADMIN puede ver todas las subsites de su site asignada
               return { id_site: userSite };
             }
-            if ((userRole === 'SUPERVISOR' || userRole === 'PROGRAMMER' || userRole === 'RECEPTION') && userSubSite) {
+            // Recepción y Nómina: la subsede elegida, o toda la sede si eligieron "Todas"
+            if ((userRole === 'SUPERVISOR' || userRole === 'PROGRAMMER' || userRole === 'RECEPTION' || userRole === 'NOMINA') && userSubSite) {
               return { id_site: userSite, id_subsite: userSubSite };
             }
             return { id_site: userSite };
@@ -68,7 +69,9 @@ export class SiteInterceptor implements NestInterceptor {
           canAccessSubSite: (siteId: number, subsiteId: number) => {
             if (userRole === 'SUPERADMIN') return true;
             if (userRole === 'ADMIN' && userSite === siteId) return true; // ADMIN puede acceder a cualquier subsite de su site
-            if ((userRole === 'SUPERVISOR' || userRole === 'PROGRAMMER' || userRole === 'RECEPTION') && userSite === siteId && userSubSite === subsiteId) return true;
+            // Recepción y Nómina pueden moverse a cualquier subsede de su sede
+            if ((userRole === 'RECEPTION' || userRole === 'NOMINA') && userSite === siteId) return true;
+            if ((userRole === 'SUPERVISOR' || userRole === 'PROGRAMMER') && userSite === siteId && userSubSite === subsiteId) return true;
             return false;
           }
         };

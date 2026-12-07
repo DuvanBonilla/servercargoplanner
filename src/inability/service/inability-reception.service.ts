@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, ReceptionChannel, ReceptionStatus, Role } from '@prisma/client';
+import { Notification, Prisma, ReceptionChannel, ReceptionStatus, Role } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { NotificationService } from 'src/notification/notification.service';
@@ -94,9 +94,16 @@ export class InabilityReceptionService {
   ) {
     const worker = await this.prisma.worker.findUnique({
       where: { id: dto.id_worker },
-      select: { id: true, name: true, dni: true, id_site: true, Site: { select: { name: true } } },
+      select: { id: true, name: true, dni: true, status: true, id_site: true, Site: { select: { name: true } } },
     });
     if (!worker) return { status: 404, message: `Worker with id ${dto.id_worker} not found` } as ServiceError;
+    // Incapacitado o retirado: se recibe de nuevo cuando termine la incapacidad (vuelve a estar activo)
+    if (worker.status === 'DISABLE' || worker.status === 'DEACTIVATED') {
+      return {
+        status: 409,
+        message: `Worker status is ${worker.status}: inabilities can only be received for active workers`,
+      } as ServiceError;
+    }
     if (viewer.role !== Role.SUPERADMIN && worker.id_site !== viewer.siteId) {
       return { status: 403, message: 'Not authorized to receive inabilities of workers from another site' } as ServiceError;
     }
@@ -150,6 +157,7 @@ export class InabilityReceptionService {
     });
     const receiver = await this.prisma.user.findUnique({ where: { id: viewer.userId }, select: { name: true } });
     let created: Row;
+    let notice: Notification | undefined;
     try {
       created = await this.prisma.$transaction(async (tx) => {
         const row = await tx.inabilityReception.create({
@@ -169,7 +177,7 @@ export class InabilityReceptionService {
           },
           include,
         });
-        const notification = await this.notifications.create(
+        const notification = (notice = await this.notifications.create(
           {
             type: 'INABILITY_RECEIVED',
             title: 'Incapacidad recibida',
@@ -183,13 +191,14 @@ export class InabilityReceptionService {
             id_created_by: viewer.userId,
           },
           tx,
-        );
+        ));
         return tx.inabilityReception.update({ where: { id: row.id }, data: { id_notification: notification.id }, include });
       });
     } catch (error) {
       await this.storage.remove(documentPath);
       throw error;
     }
+    this.notifications.publish(notice);
     return this.toRow(created, new Map());
   }
 
@@ -255,13 +264,14 @@ export class InabilityReceptionService {
       return { status: 409, message: `The inability reception is already ${row.status === 'REGISTERED' ? 'registered' : 'returned'}` } as ServiceError;
     }
     const reviewer = await this.prisma.user.findUnique({ where: { id: viewer.userId }, select: { name: true } });
+    let notice: Notification | undefined;
     const updated = await this.prisma.$transaction(async (tx) => {
       const r = await tx.inabilityReception.update({
         where: { id },
         data: { status: 'RETURNED', returnReason: reason, id_reviewed_by: viewer.userId, reviewedAt: new Date() },
         include,
       });
-      await this.notifications.create(
+      notice = await this.notifications.create(
         {
           type: 'INABILITY_RETURNED',
           title: 'Incapacidad devuelta a Recepción',
@@ -277,6 +287,7 @@ export class InabilityReceptionService {
       );
       return r;
     });
+    this.notifications.publish(notice);
     const seen = await this.seenBy(updated.id_notification ? [updated.id_notification] : []);
     return this.toRow(updated, seen);
   }

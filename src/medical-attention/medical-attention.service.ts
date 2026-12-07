@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { MedicalAttentionCloseReason, Prisma, Role } from '@prisma/client';
+import { MedicalAttentionCloseReason, MedicalAttentionProcessType, Notification, Prisma, Role } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { NotificationService } from 'src/notification/notification.service';
 import { GraphMailService } from 'src/common/mail/graph-mail.service';
@@ -24,8 +24,21 @@ const ENTITY = 'MEDICAL_ATTENTION';
 const CLOSE_LABELS: Record<MedicalAttentionCloseReason, string> = {
   INABILITY_REGISTERED: 'presentó incapacidad',
   RETURNED_TO_WORK: 'volvió a trabajar sin incapacidad',
-  OTHER: 'otro motivo',
+  WITHOUT_TRIAGE: 'sin triaje',
+  WITH_TRIAGE: 'con triaje',
+  RETURNED_WITH_INABILITY: 'volvió con incapacidad',
+  OTHER: 'otro concepto',
 };
+
+const PROCESS_LABELS: Record<MedicalAttentionProcessType, string> = {
+  DISCIPLINARY: 'proceso disciplinario',
+  NON_DISCIPLINARY: 'proceso no disciplinario',
+};
+
+/** "sin triaje, proceso disciplinario" / "otro concepto: <texto>" */
+const closeLabel = (close: { reason: MedicalAttentionCloseReason; reasonOther?: string | null; processType?: MedicalAttentionProcessType | null }) =>
+  (close.reason === 'OTHER' && close.reasonOther ? close.reasonOther : CLOSE_LABELS[close.reason]) +
+  (close.processType ? `, ${PROCESS_LABELS[close.processType]}` : '');
 
 const userSelect = { select: { id: true, name: true, role: true } } as const;
 const include = {
@@ -184,6 +197,7 @@ export class MedicalAttentionService {
       );
       return { row, notification };
     });
+    this.notifications.publish(created.notification);
 
     // Correo al abrir: Gestión Humana de la sede y los supervisores a cargo
     const recipients = await this.notifications.recipients(NOTIFY_ROLES, worker.id_site, supervisorIds);
@@ -277,7 +291,14 @@ export class MedicalAttentionService {
       worker: { name: string; dni: string };
       reportedBy: { name: string };
     },
-    close: { reason: MedicalAttentionCloseReason; observation: string; id_user: number; id_inability?: number },
+    close: {
+      reason: MedicalAttentionCloseReason;
+      reasonOther?: string | null;
+      processType?: MedicalAttentionProcessType | null;
+      observation: string;
+      id_user: number;
+      id_inability?: number;
+    },
   ) {
     const closer = await tx.user.findUnique({ where: { id: close.id_user }, select: { name: true } });
     const closedAt = new Date();
@@ -290,7 +311,7 @@ export class MedicalAttentionService {
         description:
           `Inasistencia por gestión de atención médica del ${formatColombianDate(c.reportDate)} (${days} día${days === 1 ? '' : 's'}). ` +
           `Reportado por ${c.reportedBy.name}: ${c.observation}. ` +
-          `Cierre (${CLOSE_LABELS[close.reason]}) por ${closer?.name ?? 'usuario'}: ${close.observation}`,
+          `Cierre (${closeLabel(close)}) por ${closer?.name ?? 'usuario'}: ${close.observation}`,
       },
     });
     await tx.worker.update({ where: { dni: c.worker.dni }, data: { failures: { increment: 1 } } });
@@ -301,17 +322,19 @@ export class MedicalAttentionService {
         closedAt,
         id_closed_by: close.id_user,
         closeReason: close.reason,
+        closeReasonOther: close.reason === 'OTHER' ? (close.reasonOther ?? null) : null,
+        processType: close.processType ?? null,
         closeObservation: close.observation,
         id_inability: close.id_inability ?? null,
         id_called_attention: fault.id,
       },
     });
-    await this.notifications.create(
+    return this.notifications.create(
       {
         type: 'MEDICAL_ATTENTION_CLOSED',
         title: 'Gestión de atención médica cerrada',
         message:
-          `${c.worker.name} (C.C. ${c.worker.dni}) ${CLOSE_LABELS[close.reason]}. ` +
+          `${c.worker.name} (C.C. ${c.worker.dni}): ${closeLabel(close)}. ` +
           `Cerrado por ${closer?.name ?? 'usuario'}: ${close.observation}. Se registró la falta por inasistencia.`,
         roles: NOTIFY_ROLES,
         userIds: this.involved(c),
@@ -324,19 +347,32 @@ export class MedicalAttentionService {
     );
   }
 
+  /** Publica en tiempo real las notificaciones creadas dentro de una transacción ya confirmada */
+  publish(notices: Notification[]) {
+    this.notifications.publish(...notices);
+  }
+
   async close(id: number, dto: CloseMedicalAttentionDto, viewer: Viewer) {
     const current = await this.prisma.medicalAttention.findFirst({ where: { id, ...this.siteWhere(viewer) }, include });
     if (!current) return { status: 404, message: `Medical attention case ${id} not found` } as ServiceError;
     if (current.status !== 'OPEN') return { status: 409, message: 'The medical attention case is already closed' } as ServiceError;
 
-    await this.prisma.$transaction(async (tx) => {
-      await this.closeCase(tx, current, { reason: dto.reason, observation: dto.observation, id_user: viewer.userId });
+    const notice = await this.prisma.$transaction(async (tx) => {
+      const n = await this.closeCase(tx, current, {
+        reason: dto.reason,
+        reasonOther: dto.reasonOther,
+        processType: dto.processType,
+        observation: dto.observation,
+        id_user: viewer.userId,
+      });
       // Solo si sigue en MEDICAL_ATTENTION (otro proceso pudo haberlo cambiado)
       await tx.worker.updateMany({
         where: { id: current.id_worker, status: 'MEDICAL_ATTENTION' },
         data: await this.statusAfterClose(tx, current.id_worker),
       });
+      return n;
     });
+    this.notifications.publish(notice);
     const row = await this.prisma.medicalAttention.findUniqueOrThrow({ where: { id }, include });
     return this.toRow(row);
   }
@@ -344,7 +380,8 @@ export class MedicalAttentionService {
   /**
    * Al registrar la incapacidad del trabajador se cierran sus casos abiertos.
    * Se llama dentro de la transacción del registro; el estado del trabajador lo
-   * recalcula después el registro (syncWorkerDisableState).
+   * recalcula después el registro (syncWorkerDisableState). Devuelve las notificaciones
+   * creadas: quien llama las publica con publish() cuando su transacción confirme.
    */
   async closeForInability(tx: Prisma.TransactionClient, id_worker: number, id_inability: number, inabilityEnd: Date, id_user: number) {
     // Solo casos reportados hasta el fin de la incapacidad (un certificado viejo no cierra un caso nuevo)
@@ -352,15 +389,18 @@ export class MedicalAttentionService {
       where: { id_worker, status: 'OPEN', reportDate: { lte: inabilityEnd } },
       include,
     });
+    const notices: Notification[] = [];
     for (const c of open) {
-      await this.closeCase(tx, c, {
-        reason: 'INABILITY_REGISTERED',
-        observation: `Incapacidad ${id_inability} registrada`,
-        id_user,
-        id_inability,
-      });
+      notices.push(
+        await this.closeCase(tx, c, {
+          reason: 'INABILITY_REGISTERED',
+          observation: `Incapacidad ${id_inability} registrada`,
+          id_user,
+          id_inability,
+        }),
+      );
     }
-    return open.length;
+    return notices;
   }
 
   /**
@@ -376,8 +416,8 @@ export class MedicalAttentionService {
     });
     for (const c of cases) {
       const row = this.toRow(c);
-      await this.prisma.$transaction(async (tx) => {
-        await this.notifications.create(
+      const notice = await this.prisma.$transaction(async (tx) => {
+        const n = await this.notifications.create(
           {
             type: 'MEDICAL_ATTENTION_REMINDER',
             title: 'Gestión de atención médica sin cerrar',
@@ -393,7 +433,9 @@ export class MedicalAttentionService {
           tx,
         );
         await tx.medicalAttention.update({ where: { id: c.id }, data: { reminderSentAt: new Date() } });
+        return n;
       });
+      this.notifications.publish(notice);
       const recipients = await this.notifications.recipients(NOTIFY_ROLES, c.id_site, this.involved(c));
       void this.mail.send(
         recipients.map((r) => r.email),

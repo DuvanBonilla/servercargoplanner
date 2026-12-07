@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { NotificationType, Prisma, Role } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { NotificationAudience, NotificationGateway } from './notification.gateway';
 
 export type NotificationViewer = { userId: number; role: Role | string; siteId?: number | null };
 
@@ -23,7 +24,10 @@ export type CreateNotificationInput = {
  */
 @Injectable()
 export class NotificationService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly gateway: NotificationGateway,
+  ) {}
 
   /**
    * Lo que ve un usuario: está nombrado en la notificación, o su rol está en ella y
@@ -42,8 +46,13 @@ export class NotificationService {
     };
   }
 
-  create(input: CreateNotificationInput, tx: Prisma.TransactionClient = this.prisma) {
-    return tx.notification.create({
+  /**
+   * Guarda la notificación. Sin transacción avisa en tiempo real de inmediato; dentro de una
+   * transacción (tx) quien la llama debe llamar publish() cuando la transacción confirme, para
+   * que el cliente no consulte el contador antes de que exista.
+   */
+  async create(input: CreateNotificationInput, tx: Prisma.TransactionClient = this.prisma) {
+    const notification = await tx.notification.create({
       data: {
         ...input,
         userIds: [...new Set((input.userIds ?? []).filter((id) => Number.isInteger(id)))],
@@ -51,6 +60,13 @@ export class NotificationService {
         entityId: input.entityId ?? null,
       },
     });
+    if (tx === this.prisma) this.publish(notification);
+    return notification;
+  }
+
+  /** Avisa por socket a quienes ven estas notificaciones (después del commit) */
+  publish(...notifications: (NotificationAudience | null | undefined)[]) {
+    for (const n of notifications) if (n) this.gateway.notify(n);
   }
 
   /** Usuarios activos de esos roles en la sede, más los nombrados, con su correo (para avisar por e-mail) */
@@ -113,7 +129,8 @@ export class NotificationService {
   async markRead(id: number, viewer: NotificationViewer) {
     const notification = await this.prisma.notification.findFirst({ where: { id, ...this.audience(viewer) }, select: { id: true } });
     if (!notification) return { status: 404, message: `Notification ${id} not found` };
-    await this.prisma.notificationRead.createMany({ data: [{ id_notification: id, id_user: viewer.userId }], skipDuplicates: true });
+    const { count } = await this.prisma.notificationRead.createMany({ data: [{ id_notification: id, id_user: viewer.userId }], skipDuplicates: true });
+    if (count) this.gateway.notifyUser(viewer.userId);
     return { id, read: true, unreadCount: await this.unreadCount(viewer) };
   }
 
@@ -127,6 +144,7 @@ export class NotificationService {
         data: visible.map((n) => ({ id_notification: n.id, id_user: viewer.userId })),
         skipDuplicates: true,
       });
+      this.gateway.notifyUser(viewer.userId);
     }
     return { marked: visible.length, unreadCount: await this.unreadCount(viewer) };
   }
@@ -141,6 +159,7 @@ export class NotificationService {
         data: unread.map((n) => ({ id_notification: n.id, id_user: viewer.userId })),
         skipDuplicates: true,
       });
+      this.gateway.notifyUser(viewer.userId);
     }
     return { marked: unread.length, unreadCount: 0 };
   }

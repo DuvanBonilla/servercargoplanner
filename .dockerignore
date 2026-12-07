@@ -1,0 +1,19 @@
+node_modules
+dist
+.env
+storage
+coverage
+*.log
+.git
+
+# Lector: entorno local de Windows, claves y documentos con datos de salud
+extractor/.venv
+extractor/.env
+extractor/samples
+extractor/**/__pycache__
+extractor/.pytest_cache
+
+# Respaldos y volcados de datos: no deben ir dentro de la imagen
+*.sql
+!prisma/migrations/**/*.sql
+data.json
