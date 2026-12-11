@@ -188,7 +188,7 @@ async function main() {
     }
     await prisma.notification.deleteMany({ where: { id: { gt: max.notification } } });
     for (const f of files) await storage.remove(f);
-    for (const t of await storage.listTemp(payroll.id, worker.id)) await storage.discardTemp(t.token);
+    for (const t of await storage.listTemp(worker.id)) if (t.meta.id_user === payroll.id) await storage.discardTemp(t.token);
     await prisma.workerContract.delete({ where: { id: contract.id } });
     if (createdWage) await prisma.minimumWage.delete({ where: { id: createdWage.id } });
     await prisma.worker.update({ where: { id: worker.id }, data: workerBefore });

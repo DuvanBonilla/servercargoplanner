@@ -172,14 +172,17 @@ export class CertificateStorageService {
     }
   }
 
-  /** Lecturas sin registrar de un usuario para un trabajador, de la más reciente a la más antigua */
-  async listTemp(id_user: number, id_worker: number) {
+  /**
+   * Lecturas sin registrar de un trabajador, de la más reciente a la más antigua. Son del
+   * trabajador, no de quien las leyó: otro usuario con acceso (ej. Nómina) puede continuarlas.
+   */
+  async listTemp(id_worker: number) {
     await this.cleanupTemp();
     const names = await fs.readdir(this.tempPaths('x').dir).catch(() => [] as string[]);
     const tokens = names.filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -'.json'.length));
     const items = await Promise.all(tokens.map(async (token) => ({ token, meta: await this.readTemp(token) })));
     return items
-      .filter((i): i is { token: string; meta: PendingCertificate } => i.meta?.id_user === id_user && i.meta?.id_worker === id_worker)
+      .filter((i): i is { token: string; meta: PendingCertificate } => i.meta?.id_worker === id_worker)
       .sort((a, b) => b.meta.createdAt.localeCompare(a.meta.createdAt));
   }
 

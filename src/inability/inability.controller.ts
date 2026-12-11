@@ -337,7 +337,8 @@ export class InabilityController {
   @ApiOperation({
     summary: 'List certificate drafts',
     description:
-      'Certificates read by the current user for the worker and not registered yet, with the reading and the form as it was left. ' +
+      'Certificates read for the worker and not registered yet, by any user with access to the worker (e.g. read by SUPERADMIN, finished by NOMINA), ' +
+      'with the reading, who read it (readBy) and the form as it was left. ' +
       'Resuming a draft does not call the AI again. Drafts expire 7 days after the reading. Roles: SUPERADMIN, ADMIN, GH, NOMINA.',
   })
   @ApiQuery({ name: 'id_worker', required: true, type: Number, example: 479 })
@@ -351,7 +352,7 @@ export class InabilityController {
     @CurrentUser('siteId') siteId: number,
     @CurrentUser('role') role: string,
   ) {
-    return this.throwIfError(await this.certificateExtractionService.listDrafts(idWorker, userId, siteId, role));
+    return this.throwIfError(await this.certificateExtractionService.listDrafts(idWorker, siteId, role));
   }
 
   @Put('certificate/drafts/:token')
@@ -365,14 +366,18 @@ export class InabilityController {
   @ApiResponse({ status: 200, description: 'Draft saved' })
   @ApiResponse({ status: 400, description: 'Invalid data' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
-  @ApiResponse({ status: 403, description: 'User role is not allowed or certificate read by another user' })
+  @ApiResponse({ status: 403, description: 'User role is not allowed or worker belongs to another site' })
   @ApiResponse({ status: 404, description: 'Certificate upload not found (expired)' })
   async saveCertificateDraft(
     @Param('token') token: string,
     @Body() dto: SaveCertificateDraftDto,
     @CurrentUser('userId') userId: number,
+    @CurrentUser('siteId') siteId: number,
+    @CurrentUser('role') role: string,
   ) {
-    return this.throwIfError(await this.certificateExtractionService.saveDraft(token, { form: dto.form, selectedWorkerId: dto.selectedWorkerId }, userId));
+    return this.throwIfError(
+      await this.certificateExtractionService.saveDraft(token, { form: dto.form, selectedWorkerId: dto.selectedWorkerId }, userId, siteId, role),
+    );
   }
 
   @Get('certificate/drafts/:token/file')
@@ -382,10 +387,15 @@ export class InabilityController {
   @ApiOperation({ summary: 'Download certificate draft file', description: 'Returns the uploaded file of a draft. Roles: SUPERADMIN, ADMIN, GH, NOMINA.' })
   @ApiResponse({ status: 200, description: 'Certificate file' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
-  @ApiResponse({ status: 403, description: 'User role is not allowed or certificate read by another user' })
+  @ApiResponse({ status: 403, description: 'User role is not allowed or worker belongs to another site' })
   @ApiResponse({ status: 404, description: 'Certificate upload not found (expired)' })
-  async certificateDraftFile(@Param('token') token: string, @CurrentUser('userId') userId: number) {
-    const file = this.throwIfError(await this.certificateExtractionService.draftFile(token, userId));
+  async certificateDraftFile(
+    @Param('token') token: string,
+    @CurrentUser('userId') userId: number,
+    @CurrentUser('siteId') siteId: number,
+    @CurrentUser('role') role: string,
+  ) {
+    const file = this.throwIfError(await this.certificateExtractionService.draftFile(token, userId, siteId, role));
     return new StreamableFile(createReadStream(file.path), {
       type: file.mimetype,
       disposition: `inline; filename="${encodeURIComponent(file.name)}"`,
@@ -399,10 +409,15 @@ export class InabilityController {
   @ApiOperation({ summary: 'Discard certificate draft', description: 'Deletes the uploaded file, the reading and the form. Roles: SUPERADMIN, ADMIN, GH, NOMINA.' })
   @ApiResponse({ status: 200, description: 'Draft discarded' })
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
-  @ApiResponse({ status: 403, description: 'User role is not allowed or certificate read by another user' })
+  @ApiResponse({ status: 403, description: 'User role is not allowed or worker belongs to another site' })
   @ApiResponse({ status: 404, description: 'Certificate upload not found (expired)' })
-  async discardCertificateDraft(@Param('token') token: string, @CurrentUser('userId') userId: number) {
-    return this.throwIfError(await this.certificateExtractionService.discardDraft(token, userId));
+  async discardCertificateDraft(
+    @Param('token') token: string,
+    @CurrentUser('userId') userId: number,
+    @CurrentUser('siteId') siteId: number,
+    @CurrentUser('role') role: string,
+  ) {
+    return this.throwIfError(await this.certificateExtractionService.discardDraft(token, userId, siteId, role));
   }
 
   @Post('register/preview')

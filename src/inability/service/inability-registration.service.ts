@@ -318,7 +318,9 @@ export class InabilityRegistrationService {
     if (!pending) {
       return { status: 404, message: 'Certificate upload not found or expired: read the certificate again' } as ServiceError;
     }
-    if (pending.id_user !== id_user) {
+    // Otro usuario puede terminar la lectura si es del mismo trabajador (el acceso por sede
+    // se valida en calculate); una lectura sin trabajador solo la registra quien la leyó
+    if (pending.id_user !== id_user && pending.id_worker !== dto.id_worker) {
       return { status: 403, message: 'The certificate was read by another user' } as ServiceError;
     }
 

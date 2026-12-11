@@ -140,7 +140,8 @@ export class CertificateExtractionService {
   ) {
     const context = await this.workerContext(reception.id_worker, siteId, role);
     if ('status' in context) return context;
-    const existing = (await this.storage.listTemp(id_user, reception.id_worker)).find((t) => t.meta.receptionId === reception.id);
+    // Si ya se abrió (por este u otro usuario), se continúa esa misma lectura
+    const existing = (await this.storage.listTemp(reception.id_worker)).find((t) => t.meta.receptionId === reception.id);
     const extraction = reception.extractedData ?? MANUAL_EXTRACTION;
     const token =
       existing?.token ??
@@ -199,14 +200,23 @@ export class CertificateExtractionService {
   /** Error que se devuelve cuando el soporte no es una incapacidad */
   static notACertificate = notACertificate;
 
-  /** Lecturas sin registrar del usuario para el trabajador: se continúan sin volver a gastar tokens de IA */
-  async listDrafts(id_worker: number, id_user: number, siteId?: number, role?: string) {
+  /**
+   * Lecturas sin registrar del trabajador, de cualquier usuario con acceso a él (ej. el SUPERADMIN
+   * la lee y Nómina la termina): se continúan sin volver a gastar tokens de IA
+   */
+  async listDrafts(id_worker: number, siteId?: number, role?: string) {
     const context = await this.workerContext(id_worker, siteId, role);
     if ('status' in context) return context;
-    const pending = await this.storage.listTemp(id_user, id_worker);
+    const pending = await this.storage.listTemp(id_worker);
+    const readers = await this.prisma.user.findMany({
+      where: { id: { in: [...new Set(pending.map((p) => p.meta.id_user))] } },
+      select: { id: true, name: true },
+    });
+    const readerName = new Map(readers.map((u) => [u.id, u.name]));
     return Promise.all(
       pending.map(async ({ token, meta }) => ({
         fileToken: token,
+        readBy: { id: meta.id_user, name: readerName.get(meta.id_user) ?? null },
         originalName: meta.originalName,
         mimetype: meta.mimetype,
         createdAt: meta.createdAt,
@@ -217,28 +227,37 @@ export class CertificateExtractionService {
     );
   }
 
-  private async ownDraft(token: string, id_user: number) {
+  /**
+   * Lectura que el usuario puede continuar: la de un trabajador al que tiene acceso (sede),
+   * la haya leído él u otro usuario. Sin trabajador asociado, solo quien la leyó.
+   */
+  private async accessibleDraft(token: string, id_user: number, siteId?: number, role?: string) {
     const meta = await this.storage.readTemp(token);
     if (!meta) return { status: 404, message: 'Certificate upload not found or expired: read the certificate again' };
-    if (meta.id_user !== id_user) return { status: 403, message: 'This certificate was read by another user' };
+    if (meta.id_worker) {
+      const context = await this.workerContext(meta.id_worker, siteId, role);
+      if ('status' in context) return context;
+    } else if (meta.id_user !== id_user) {
+      return { status: 403, message: 'This certificate was read by another user' };
+    }
     return meta;
   }
 
-  async saveDraft(token: string, draft: CertificateDraft, id_user: number) {
-    const meta = await this.ownDraft(token, id_user);
+  async saveDraft(token: string, draft: CertificateDraft, id_user: number, siteId?: number, role?: string) {
+    const meta = await this.accessibleDraft(token, id_user, siteId, role);
     if ('status' in meta) return meta;
     await this.storage.saveDraft(token, meta, draft);
     return { fileToken: token, expiresAt: this.storage.expiresAt(meta) };
   }
 
-  async draftFile(token: string, id_user: number) {
-    const meta = await this.ownDraft(token, id_user);
+  async draftFile(token: string, id_user: number, siteId?: number, role?: string) {
+    const meta = await this.accessibleDraft(token, id_user, siteId, role);
     if ('status' in meta) return meta;
     return { path: this.storage.tempFilePath(token), mimetype: meta.mimetype, name: meta.originalName };
   }
 
-  async discardDraft(token: string, id_user: number) {
-    const meta = await this.ownDraft(token, id_user);
+  async discardDraft(token: string, id_user: number, siteId?: number, role?: string) {
+    const meta = await this.accessibleDraft(token, id_user, siteId, role);
     if ('status' in meta) return meta;
     await this.storage.discardTemp(token);
     return { fileToken: token };
