@@ -6,11 +6,15 @@ import {
 
 /**
  * Reglas por modalidad de contrato. La duración se expresa en meses o días
- * calendario; el vencimiento estipulado es inicio + duración - 1 día.
+ * calendario (días corrientes, no hábiles).
  *
  * Si un contrato a término llega a su vencimiento estipulado se renueva
  * automáticamente (temas contables), por eso la fecha de terminación que se
- * guarda es `terminationDaysBefore` días ANTES de ese vencimiento.
+ * guarda es `terminationDaysBefore` días corrientes ANTES de ese vencimiento.
+ * En las modalidades que terminan antes, el vencimiento es el aniversario
+ * (inicio + duración, mismo día): 14/12/2026 + 1 año vence 14/12/2027 y la obra
+ * labor termina el 12/12/2027, como lo maneja Contratación. Las que no terminan
+ * antes (aprendizaje) vencen el día anterior al aniversario (13/12/2027).
  */
 interface ContractRule {
   /** Duración por defecto para calcular el vencimiento estipulado */
@@ -44,7 +48,15 @@ export const periodEnd = (start: Date, duration: { months?: number; days?: numbe
     ? addColombianDays(addColombianMonths(start, duration.months), -1)
     : addColombianDays(start, (duration.days ?? 1) - 1);
 
-/** Fecha de terminación a partir del vencimiento estipulado */
+/** Mismo día después de `duration` (aniversario): 14/12/2026 + 12 meses = 14/12/2027 */
+const anniversary = (start: Date, duration: { months?: number; days?: number }): Date =>
+  duration.months !== undefined ? addColombianMonths(start, duration.months) : addColombianDays(start, duration.days ?? 0);
+
+/** Vencimiento estipulado de una duración: el aniversario si la modalidad termina antes, si no el día anterior */
+const stipulatedFor = (type: ContractType, start: Date, duration: { months?: number; days?: number }): Date =>
+  CONTRACT_RULES[type].terminationDaysBefore > 0 ? anniversary(start, duration) : periodEnd(start, duration);
+
+/** Fecha de terminación a partir del vencimiento estipulado (días corrientes) */
 export const terminationFrom = (type: ContractType, stipulatedEnd: Date): Date =>
   addColombianDays(stipulatedEnd, -CONTRACT_RULES[type].terminationDaysBefore);
 
@@ -64,9 +76,9 @@ export const stipulatedEndDate = (
   options: { months?: number; stipulatedEnd?: Date } = {},
 ): Date | null => {
   if (type === 'OBRA_LABOR') return options.stipulatedEnd ?? null;
-  if (type === 'APPRENTICESHIP' && options.months !== undefined) return periodEnd(start, { months: options.months });
+  if (type === 'APPRENTICESHIP' && options.months !== undefined) return stipulatedFor(type, start, { months: options.months });
   const rule = CONTRACT_RULES[type];
-  return rule.default ? periodEnd(start, rule.default) : null;
+  return rule.default ? stipulatedFor(type, start, rule.default) : null;
 };
 
 /** Fecha de terminación calculada (null = sin cálculo: indefinido u obra labor sin vencimiento) */
@@ -82,12 +94,12 @@ export const calculateEndDate = (
 /** Fecha de terminación máxima permitida al registrar */
 export const maxEndDate = (type: ContractType, start: Date): Date | null => {
   const rule = CONTRACT_RULES[type];
-  return rule.max ? terminationFrom(type, periodEnd(start, rule.max)) : null;
+  return rule.max ? terminationFrom(type, stipulatedFor(type, start, rule.max)) : null;
 };
 
 export const minEndDate = (type: ContractType, start: Date): Date | null => {
   const rule = CONTRACT_RULES[type];
-  return rule.min ? terminationFrom(type, periodEnd(start, rule.min)) : null;
+  return rule.min ? terminationFrom(type, stipulatedFor(type, start, rule.min)) : null;
 };
 
 /** Modalidad que se divide en periodos de 3 meses con carta de terminación en cada uno */

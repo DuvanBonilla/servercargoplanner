@@ -85,19 +85,19 @@ async function main() {
     // ── Fecha calculada por modalidad ──
     const endDate = async (q: string) => (await http().get(`/worker/contracts/end-date?${q}`).set(gh));
     let r = await endDate('contractType=FIXED_13_WEEKS&startDate=2026-07-01');
-    check('13 semanas: vence 2026-09-29, termina 2026-09-27 (2 días antes)',
-      r.body.stipulatedEndDate === '2026-09-29' && r.body.suggestedEndDate === '2026-09-27' && r.body.terminationDaysBefore === 2, r.body);
+    check('13 semanas: vence 2026-09-30, termina 2026-09-28 (2 días corrientes antes)',
+      r.body.stipulatedEndDate === '2026-09-30' && r.body.suggestedEndDate === '2026-09-28' && r.body.terminationDaysBefore === 2, r.body);
     r = await endDate('contractType=FIXED_3_MONTHS_RENEWABLE&startDate=2026-07-01');
-    check('3 meses prorrogable (1 año): vence 2027-06-30, termina 2027-06-29 (1 día antes)',
-      r.body.stipulatedEndDate === '2027-06-30' && r.body.suggestedEndDate === '2027-06-29' && r.body.terminationDaysBefore === 1, r.body);
+    check('3 meses prorrogable (1 año): vence 2027-07-01, termina 2027-06-30 (1 día antes)',
+      r.body.stipulatedEndDate === '2027-07-01' && r.body.suggestedEndDate === '2027-06-30' && r.body.terminationDaysBefore === 1, r.body);
     r = await endDate('contractType=FIXED_3_MONTHS_RENEWABLE&startDate=2026-01-31');
-    check('3 meses prorrogable desde 31-ene: vence 2027-01-30, termina 2027-01-29', r.body.suggestedEndDate === '2027-01-29', r.body);
+    check('3 meses prorrogable desde 31-ene: vence 2027-01-31, termina 2027-01-30', r.body.suggestedEndDate === '2027-01-30', r.body);
     r = await endDate('contractType=APPRENTICESHIP&startDate=2026-07-01');
     check('aprendizaje por defecto 6 meses -> 2026-12-31 (máx 2027-06-30)', r.body.suggestedEndDate === '2026-12-31' && r.body.maxEndDate === '2027-06-30', r.body);
     r = await endDate('contractType=APPRENTICESHIP&startDate=2026-07-01&months=12');
     check('aprendizaje 12 meses -> 2027-06-30', r.body.suggestedEndDate === '2027-06-30', r.body);
     r = await endDate('contractType=OBRA_LABOR&startDate=2026-07-01');
-    check('obra labor sin vencimiento: sin cálculo, máximo 1 año - 2 días', r.body.suggestedEndDate === null && r.body.maxEndDate === '2027-06-28', r.body);
+    check('obra labor sin vencimiento: sin cálculo, máximo aniversario - 2 días', r.body.suggestedEndDate === null && r.body.maxEndDate === '2027-06-29', r.body);
     r = await endDate('contractType=OBRA_LABOR&startDate=2026-07-01&stipulatedEndDate=2026-12-15');
     check('obra labor: vence 2026-12-15, termina 2026-12-13', r.body.suggestedEndDate === '2026-12-13', r.body);
     r = await endDate('contractType=OBRA_LABOR&startDate=2026-07-01&stipulatedEndDate=2027-07-15');
@@ -105,8 +105,8 @@ async function main() {
     r = await endDate('contractType=FIXED_13_WEEKS&startDate=2026-07-01&stipulatedEndDate=2026-12-15');
     check('stipulatedEndDate en otra modalidad -> 400', r.status === 400, r.body);
     r = await endDate('contractType=FIXED_1_YEAR&startDate=2026-07-01');
-    check('1 año: vence 2027-06-30, termina 2027-06-28 (2 días antes)',
-      r.body.stipulatedEndDate === '2027-06-30' && r.body.suggestedEndDate === '2027-06-28' && r.body.terminationDaysBefore === 2, r.body);
+    check('1 año: vence 2027-07-01, termina 2027-06-29 (2 días corrientes antes)',
+      r.body.stipulatedEndDate === '2027-07-01' && r.body.suggestedEndDate === '2027-06-29' && r.body.terminationDaysBefore === 2, r.body);
     r = await endDate('contractType=FIXED_1_YEAR&startDate=2026-07-01&stipulatedEndDate=2028-06-30');
     check('1 año no acepta vencimiento estipulado -> 400', r.status === 400, r.body);
     r = await endDate('contractType=INDEFINITE&startDate=2026-07-01');
@@ -149,7 +149,7 @@ async function main() {
     check('contrato que se cruza -> 409 sin consumir id', r.status === 409 && (await seq(prisma, 'WorkerContract')) === s, r.body);
 
     r = await http().post(url(worker.id)).set(gh).send(body({ contractType: 'FIXED_13_WEEKS', startDate: '2026-07-01', endDate: undefined }));
-    check('13 semanas sin endDate usa la terminación calculada (2026-09-27)', r.status === 201 && day(r.body.endDate) === '2026-09-27', r.body);
+    check('13 semanas sin endDate usa la terminación calculada (2026-09-28)', r.status === 201 && day(r.body.endDate) === '2026-09-28', r.body);
     const c2 = r.body;
     r = await http().post(url(worker.id)).set(gh).send(body({ contractType: 'FIXED_3_MONTHS_RENEWABLE', startDate: '2026-12-01', endDate: '2027-11-30' }));
     check('3 meses prorrogable terminando el día del vencimiento del año (se renovaría solo) -> 400', r.status === 400, r.body);
@@ -170,7 +170,7 @@ async function main() {
 
     // ── Renovación ──
     r = await http().post(`${url(worker.id)}/${c2.id}/renew`).set(gh).send({});
-    check('renovar 13 semanas: inicia 2026-09-28 y termina 2026-12-25', r.status === 201 && day(r.body.startDate) === '2026-09-28' && day(r.body.endDate) === '2026-12-25' && r.body.contractType === 'FIXED_13_WEEKS', r.body);
+    check('renovar 13 semanas: inicia 2026-09-29 y termina 2026-12-27', r.status === 201 && day(r.body.startDate) === '2026-09-29' && day(r.body.endDate) === '2026-12-27' && r.body.contractType === 'FIXED_13_WEEKS', r.body);
     const c3 = r.body;
     r = await http().post(`${url(worker.id)}/${c2.id}/renew`).set(gh).send({});
     check('renovar dos veces el mismo contrato -> 409 (se cruza)', r.status === 409, r.body);
@@ -200,12 +200,12 @@ async function main() {
     r = await http().patch(`${url(relocated.id)}/${cl.id}`).set(gh).send({ isRelocated: true });
     check('reubicado: marcar un contrato existente quita la terminación', r.status === 200 && r.body.isRelocated === true && r.body.endDate === null, r.body);
     r = await http().post(url(yearly.id)).set(gh).send(body({ contractType: 'FIXED_1_YEAR', startDate: '2026-07-01', endDate: undefined }));
-    check('registra 1 año sin endDate: termina 2027-06-28', r.status === 201 && day(r.body.endDate) === '2027-06-28', r.body);
+    check('registra 1 año sin endDate: termina 2027-06-29', r.status === 201 && day(r.body.endDate) === '2027-06-29', r.body);
     const cy = r.body;
     r = await http().post(url(yearly.id)).set(gh).send(body({ contractType: 'FIXED_1_YEAR', startDate: '2028-01-01', endDate: '2029-06-30' }));
     check('1 año con terminación mayor a 1 año -> 400', r.status === 400, r.body);
     r = await http().post(`${url(yearly.id)}/${cy.id}/renew`).set(gh).send({});
-    check('renovar 1 año: inicia 2027-06-29 y termina 2028-06-26', r.status === 201 && day(r.body.startDate) === '2027-06-29' && day(r.body.endDate) === '2028-06-26', r.body);
+    check('renovar 1 año: inicia 2027-06-30 y termina 2028-06-28', r.status === 201 && day(r.body.startDate) === '2027-06-30' && day(r.body.endDate) === '2028-06-28', r.body);
 
     // ── Indefinido ──
     r = await http().post(url(indef.id)).set(gh).send(body({ contractType: 'INDEFINITE', startDate: '2026-01-01', endDate: '2026-12-31' }));
