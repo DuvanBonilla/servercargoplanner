@@ -476,16 +476,7 @@ for (const permission of activePermissions) {
       // console.log(`[WorkerService] ${requestId} - Validación área:`, validation['area']);
 
       // Si la validación falla, retorna el error
-      // if (
-      //   !validation['area'] ||
-      //   (validation['area'] && validation['area'].id_site !== id_site)
-      // ) {
-      //   return {
-      //     message: 'Not authorized to create worker in this area',
-      //     status: 409,
-      //   };
-      // }
-      // Si hay un error, retornarlo
+         // Si hay un error, retornarlo
       if (
         validation &&
         'status' in validation &&
@@ -952,13 +943,6 @@ async findById(id: number, id_site?: number) {
     if (id_site !== undefined && response.id_site !== id_site) {
       return { message: 'Not authorized to access this worker', status: 403 };
     }
-
-    // ✅ Lazy evaluation: Validar y corregir estado en background
-    // No bloqueamos la respuesta, iniciamos validación en paralelo
-    // this.updateWorkerStatus(response.id).catch((error) => {
-    //   console.error(`[WorkerService] Error during lazy status validation for worker ${response.id}:`, error);
-    // });
-
     return response;
   } catch (error) {
     console.error('[WorkerService] Error finding worker by ID:', error);
@@ -1208,95 +1192,7 @@ async findById(id: number, id_site?: number) {
     }
   }
 
-  // async addWorkedHoursOnOperationEnd(operationId: number) {
-  //   // Obtener la operación y sus trabajadores
-  //   const operation = await this.prisma.operation.findUnique({
-  //     where: { id: operationId },
-  //     include: { workers: true },
-  //   });
-
-  //   if (!operation || !operation.dateEnd || !operation.timeEnd) return;
-
-  //   // Calcular horas trabajadas
-  //   const start = new Date(operation.dateStart);
-  //   const end = new Date(operation.dateEnd);
-
-  //   // Si tienes timeStart y timeEnd como string tipo "HH:mm"
-  //   const [startHour, startMin] = operation.timeStrat.split(':').map(Number);
-  //   const [endHour, endMin] = operation.timeEnd.split(':').map(Number);
-
-  //   start.setHours(startHour, startMin, 0, 0);
-  //   end.setHours(endHour, endMin, 0, 0);
-
-  //   const diffMs = end.getTime() - start.getTime();
-  //   const diffHours = diffMs / (1000 * 60 * 60);
-
-  //   // Sumar horas trabajadas a cada trabajador
-  //   for (const opWorker of operation.workers) {
-  //     await this.prisma.worker.update({
-  //       where: { id: opWorker.id_worker },
-  //       data: {
-  //         hoursWorked: {
-  //           increment: diffHours,
-  //         },
-  //       },
-  //     });
-  //   }
-  // }
-
-  // async addWorkedHoursOnOperationEnd(operationId: number) {
-  //   // Obtener los Operation_Worker asociados a la operación, con fechas y horas de cada uno
-  //   const operationWorkers = await this.prisma.operation_Worker.findMany({
-  //     where: { id_operation: operationId },
-  //     select: {
-  //       id_worker: true,
-  //       dateStart: true,
-  //       dateEnd: true,
-  //       timeStart: true,
-  //       timeEnd: true,
-  //     },
-  //   });
-
-  //   for (const opWorker of operationWorkers) {
-  //     // Validar que existan fechas y horas
-  //     if (
-  //       !opWorker.dateStart ||
-  //       !opWorker.dateEnd ||
-  //       !opWorker.timeStart ||
-  //       !opWorker.timeEnd
-  //     ) {
-  //       continue;
-  //     }
-
-  //     // Crear objetos Date para inicio y fin
-  //     const start = new Date(opWorker.dateStart);
-  //     const end = new Date(opWorker.dateEnd);
-
-  //     // Parsear horas y minutos
-  //     const [startHour, startMin] = opWorker.timeStart.split(':').map(Number);
-  //     const [endHour, endMin] = opWorker.timeEnd.split(':').map(Number);
-
-  //     start.setHours(startHour, startMin, 0, 0);
-  //     end.setHours(endHour, endMin, 0, 0);
-
-  //     const diffMs = end.getTime() - start.getTime();
-  //     const diffHours = diffMs / (1000 * 60 * 60);
-
-  //     // Solo sumar si la diferencia es positiva
-  //     if (diffHours > 0) {
-  //       await this.prisma.worker.update({
-  //         where: { id: opWorker.id_worker },
-  //         data: {
-  //           hoursWorked: {
-  //             increment: diffHours,
-  //           },
-  //         },
-  //       });
-  //     }
-  //   }
-  // }
-
-  async addWorkedHoursOnOperationEnd(operationId: number) {
+   async addWorkedHoursOnOperationEnd(operationId: number) {
     // console.log(`[WorkerService] Iniciando cálculo de horas trabajadas para operación ${operationId}`);
     
     const operationWorkers = await this.prisma.operation_Worker.findMany({
@@ -1350,82 +1246,7 @@ if (updates.length > 0) {
     // console.log(`[WorkerService] ✅ Finalizado cálculo de horas para operación ${operationId}`);
   }
 
-  /**
-   * Verifica y corrige el estado de workers que están ASSIGNED pero no tienen operaciones activas
-   * Este método es útil para corregir inconsistencias cuando una operación se marca como COMPLETED
-   * directamente en la BD sin pasar por el flujo normal
-   */
-  // async fixWorkerStatusForCompletedOperations() {
-  //   try {
-  //     // console.log('[WorkerService] 🔍 Verificando workers ASSIGNED sin operaciones activas...');
-
-  //     // 1. Obtener todos los workers con status ASSIGNED
-  //     const assignedWorkers = await this.prisma.worker.findMany({
-  //       where: { status: 'ASSIGNED' },
-  //       select: { id: true, dni: true, name: true },
-  //     });
-
-  //     // console.log(`[WorkerService] Encontrados ${assignedWorkers.length} workers con status ASSIGNED`);
-
-  //     let fixedCount = 0;
-  //     const workersFixed: Array<{ id: number; name: string; dni: string }> = [];
-
-  //     for (const worker of assignedWorkers) {
-  //       // 2. Verificar si el worker tiene operaciones activas (PENDING o INPROGRESS)
-  //       const activeOperations = 
-  //       await this.prisma.operation_Worker.findMany({
-  //         where: {
-  //           id_worker: worker.id,
-  //           operation: {
-  //             status: { in: ['PENDING', 'INPROGRESS'] },
-  //           },
-  //         },
-  //         include: {
-  //           operation: {
-  //             select: { id: true, status: true },
-  //           },
-  //         },
-  //       });
-
-  //       // 3. Si NO tiene operaciones activas, marcarlo como AVAILABLE
-  //       if (activeOperations.length === 0) {
-  //         // console.log(
-  //         //   `[WorkerService] ✅ Worker ${worker.id} (${worker.name}) no tiene operaciones activas. Marcando como AVAILABLE...`,
-  //         // );
-
-  //         await this.prisma.worker.update({
-  //           where: { id: worker.id },
-  //           data: { status: 'AVALIABLE' },
-  //         });
-
-  //         fixedCount++;
-  //         workersFixed.push({
-  //           id: worker.id,
-  //           name: worker.name,
-  //           dni: worker.dni,
-  //         });
-  //       } else {
-  //         // console.log(
-  //         //   `[WorkerService] ℹ️ Worker ${worker.id} (${worker.name}) tiene ${activeOperations.length} operación(es) activa(s):`,
-  //         //   activeOperations.map((op) => `Op ${op.operation.id} (${op.operation.status})`).join(', '),
-  //         // );
-  //       }
-  //     }
-
-  //     const summary = {
-  //       totalAssigned: assignedWorkers.length,
-  //       fixedToAvailable: fixedCount,
-  //       stillAssigned: assignedWorkers.length - fixedCount,
-  //       workersFixed,
-  //     };
-
-  //     // console.log('[WorkerService] 📊 Resumen de corrección:', summary);
-  //     return summary;
-  //   } catch (error) {
-  //     console.error('[WorkerService] ❌ Error verificando estado de workers:', error);
-  //     throw error;
-  //   }
-  // }
+ 
   async fixWorkerStatusForCompletedOperations() {
   try {
     // =====================================================
