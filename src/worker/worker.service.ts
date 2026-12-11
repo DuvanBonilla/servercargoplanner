@@ -11,6 +11,7 @@ import {
 } from 'src/worker-contract/worker-contract.service';
 import { formatColombianISODate } from 'src/common/utils/dateColombia';
 import { isPermissionActive } from 'src/common/utils/permission.utils';
+import { contractStart, startsWorkLater } from 'src/common/utils/work-start.utils';
 import { workersWithOpenMedicalAttention } from 'src/common/utils/medical-attention.utils';
 
 /**
@@ -360,7 +361,10 @@ for (const permission of activePermissions) {
 
       let correctStatus: string;
 
-      if (hasInability) {
+      // Aún no inicia (su contrato empieza después de hoy): no se puede asignar hasta esa fecha
+      if (worker.pendingStart) {
+        correctStatus = 'UNAVALIABLE';
+      } else if (hasInability) {
         correctStatus = 'DISABLE';
       } else if (hasPermission) {
         correctStatus = 'PERMISSION';
@@ -514,6 +518,8 @@ for (const permission of activePermissions) {
       const response = await this.prisma.worker.create({
         data: {
           ...workerData,
+          // Queda disponible desde la fecha de inicio del contrato, no desde el día en que se registra
+          status: startsWorkLater(contract.startDate) ? 'UNAVALIABLE' : (workerData.status ?? 'AVALIABLE'),
           id_user: createWorkerDto.id_user,
         },
       });
@@ -749,17 +755,27 @@ for (const permission of activePermissions) {
               name: true,
             },
           },
+          // Fecha de inicio del trabajador = inicio de su contrato (vigente o próximo)
+          contracts: {
+            where: { startDate: { not: null } },
+            select: { startDate: true, endDate: true },
+          },
         },
         orderBy: {
           name: 'asc',
         },
       });
 
-      const result = response.map((res) => ({
-        ...res,
-        siteName: res.Site?.name,
-        areaName: res.jobArea?.name,
-      }));
+      const result = response.map(({ contracts, ...res }) => {
+        const start = contractStart(contracts);
+        return {
+          ...res,
+          siteName: res.Site?.name,
+          areaName: res.jobArea?.name,
+          contractStartDate: start.startDate,
+          pendingStart: start.pending,
+        };
+      });
 
       // // ✅ Lazy evaluation: Validar y corregir estado de cada worker en background
       // // No bloqueamos la respuesta, pero iniciamos validación en paralelo
@@ -1138,6 +1154,11 @@ async findById(id: number, id_site?: number) {
       if (currentWorker.status === 'DEACTIVATED' && updateWorkerDto.status === 'AVALIABLE') {
         // console.log(`[WorkerService] 📅 Actualizando createAt a fecha actual por reactivación`);
         dataToUpdate.createAt = new Date();
+      }
+
+      // Reactivación con un contrato que empieza después de hoy: disponible desde esa fecha
+      if (reactivating && contract && dataToUpdate.status === 'AVALIABLE' && startsWorkLater(contract.startDate)) {
+        dataToUpdate.status = 'UNAVALIABLE';
       }
 
       // Reactivación: histórico del retiro anterior, trabajador y contrato

@@ -596,8 +596,15 @@ export class WorkerContractService {
           if (extendsApprenticeship && role !== 'GH' && role !== 'NOMINA') {
             return { status: 403, message: 'Only GH or NOMINA can extend the endDate of an APPRENTICESHIP contract' };
           }
+          // La duración máxima solo se valida si se cambia el plazo (modalidad, inicio o una
+          // terminación posterior a la guardada). Editar otros campos no revalida fechas ya
+          // guardadas: las cargadas desde el archivo de Contratación se respetan tal cual.
+          const changesTerm =
+            type !== contract.contractType ||
+            start.getTime() !== contract.startDate?.getTime() ||
+            (!!end && (!contract.endDate || end > contract.endDate));
           const max = maxEndDate(type, start);
-          if (type !== 'APPRENTICESHIP' && !relocated && max && end && end > max) {
+          if (changesTerm && type !== 'APPRENTICESHIP' && !relocated && max && end && end > max) {
             return {
               status: 400,
               message: `endDate exceeds the maximum duration of a ${type} contract (${formatColombianISODate(max)}); register a renewal instead`,

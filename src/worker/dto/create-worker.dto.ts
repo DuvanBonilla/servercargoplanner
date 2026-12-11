@@ -10,19 +10,19 @@ import { WorkerContractBodyDto } from 'src/worker-contract/dto/create-worker-con
 export class CreateWorkerDto {
   @ApiProperty({ example: '000-000-000' })
   @IsString()
-  dni: string;
+  dni!: string;
 
   @ApiProperty({ example: 'HGT7895' })
   @IsString()
-  code: string;
+  code!: string;
 
   @ApiProperty({ example: 'HGT7895' })
   @IsString()
-  payroll_code: string;
+  payroll_code!: string;
 
   @ApiProperty({ example: '3222###' })
   @IsString()
-  phone: string;
+  phone!: string;
 
   @ApiProperty({example:"5"})
   @Type(() => Number)
@@ -38,18 +38,18 @@ export class CreateWorkerDto {
 
   @ApiProperty({ example: 'John' })
   @IsString()
-  name: string;
+  name!: string;
 
   @ApiProperty({ example: `${Object.values(Status).join(', ')}` })
   @IsEnum(Status, {
     message: `status debe ser uno de los siguientes valores: ${Object.values(Status).join(', ')}`,
   })
-  status: Status;
+  status!: Status;
 
   @ApiProperty({ example: '12' })
   @IsNumber()
   @Type(() => Number)
-  id_area: number;
+  id_area!: number;
 
   @ApiHideProperty()
   @IsNumber()
@@ -65,7 +65,7 @@ export class CreateWorkerDto {
   })
   @IsDate()
   @IsOptional()
-  dateDisableStart: Date;
+  dateDisableStart!: Date;
 
   @ApiProperty({ example: '2021-10-01' })
   @Transform(({ value }) => {
@@ -75,7 +75,7 @@ export class CreateWorkerDto {
   })
   @IsDate()
   @IsOptional()
-  dateDisableEnd: Date;
+  dateDisableEnd!: Date;
 
   @ApiProperty({ example: '2021-10-01' })
   @Transform(({ value }) => {
@@ -85,7 +85,7 @@ export class CreateWorkerDto {
   })
   @IsDate()
   @IsOptional()
-  dateRetierment: Date;
+  dateRetierment!: Date;
 
   @ApiHideProperty()
   @IsNumber()
@@ -108,5 +108,5 @@ export class CreateWorkerDto {
   @IsDefined({ message: 'contract is required: every active worker must have a contract' })
   @ValidateNested()
   @Type(() => WorkerContractBodyDto)
-  contract: WorkerContractBodyDto;
+  contract!: WorkerContractBodyDto;
 }
