@@ -386,7 +386,11 @@ export class InabilityTrackingService {
       await this.prisma.$transaction(async (tx) => {
         await tx.inability.update({
           where: { id },
-          data: { documentPath, documentName: uploadName(file.originalname), documentCheck: 'CONFIRMED' },
+          data: {
+            documentPath,
+            documentName: this.storage.inabilityDocumentName(row.worker.dni, row.dateDisableStart, file.mimetype, uploadName(file.originalname)),
+            documentCheck: 'CONFIRMED',
+          },
         });
         await tx.inabilityFollowUp.create({
           data: {

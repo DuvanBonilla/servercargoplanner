@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import { extname, join, normalize, sep } from 'path';
 import type { UploadedCertificate } from './certificate-extraction.service';
+import { formatColombianMonthAbbrDate } from 'src/common/utils/dateColombia';
 
 /** Una lectura sin registrar se descarta después de este tiempo */
 const TEMP_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -17,7 +18,14 @@ const EXTENSIONS: Record<string, string> = {
   'image/webp': '.webp',
 };
 
-/** Carpeta del certificado en SharePoint: Sede / Documento / "fecha tipo nombre" */
+/**
+ * Nombre del certificado de una incapacidad: cédula, guion, espacio, día de inicio, mes abreviado
+ * y año ("71979590- 10 DIC 2026"), en vez del nombre con que se descargó del portal.
+ */
+export const inabilityFileName = (dni: string, start: Date) =>
+  `${dni.replace(/\D/g, '') || 'sin-documento'}- ${formatColombianMonthAbbrDate(start)}`;
+
+/** Carpeta del certificado en SharePoint: Sede / Documento / nombre (ver inabilityFileName) */
 export interface DocumentFolder {
   site: string;
   dni: string;
@@ -101,7 +109,9 @@ export class CertificateStorageService {
       const target = folder ?? { site: 'Sin sede', dni: '', date: new Date(), kind: 'Incapacidad' as const };
       const base = sharePointName(uploadName(originalName).replace(/\.[^.]+$/, ''));
       const day = target.date.toISOString().slice(0, 10);
-      const path = `${sharePointName(target.site)}/${target.dni.replace(/\D/g, '') || 'sin-documento'}/${day} ${target.kind} ${base}${ext}`;
+      // Incapacidad: "71979590- 10 DIC 2026.pdf"; si ya existe uno igual SharePoint le agrega " 1"
+      const name = target.kind === 'Incapacidad' ? inabilityFileName(target.dni, target.date) : `${day} ${target.kind} ${base}`;
+      const path = `${sharePointName(target.site)}/${target.dni.replace(/\D/g, '') || 'sin-documento'}/${name}${ext}`;
       return SHAREPOINT + (await this.sharePoint.upload(path, buffer, mimetype, baseFolder));
     }
     const relative = join(localDir, `${randomUUID()}${ext}`);
@@ -134,6 +144,11 @@ export class CertificateStorageService {
       () => true,
       () => false,
     );
+  }
+
+  /** Nombre con que se descarga el certificado de una incapacidad ("71979590- 10 DIC 2026.pdf") */
+  inabilityDocumentName(dni: string, start: Date, mimetype: string, originalName: string) {
+    return `${inabilityFileName(dni, start)}${this.extensionOf(mimetype, originalName)}`;
   }
 
   extensionOf(mimetype: string, originalName: string) {

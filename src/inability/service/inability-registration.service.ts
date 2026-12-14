@@ -367,7 +367,8 @@ export class InabilityRegistrationService {
 
     const filing = this.filingDate(dto, start);
     if (filing.error) return filing.error;
-    const id_eps = await this.resolveEps(dto);
+    // Origen laboral: la paga la ARL de la empresa, no hay EPS que expida
+    const id_eps = dto.origin === 'LABOR' ? null : await this.resolveEps(dto);
     if (id_eps !== null && typeof id_eps === 'object') return id_eps;
     const id_arl = dto.origin === 'LABOR' ? (contract?.company?.arl?.id ?? null) : null;
 
@@ -442,7 +443,7 @@ export class InabilityRegistrationService {
             approvedAmount: approvedTotal > 0 && owedDays(calculation.payment)! > 0 ? approvedTotal : null,
             filingDeadline: calculation.filingDeadline ? toColombianDateOnly(calculation.filingDeadline) : null,
             documentPath,
-            documentName: pending.originalName,
+            documentName: this.storage.inabilityDocumentName(calculation.worker.dni, start, pending.mimetype, pending.originalName),
             documentCheck: certificateDocument ? 'MATCH' : 'CONFIRMED',
             extractedData: pending.extraction as Prisma.InputJsonValue,
             observation: dto.observation ?? null,
@@ -571,7 +572,7 @@ export class InabilityRegistrationService {
 
     const filing = this.filingDate(dto, start);
     if (filing.error) return filing.error;
-    const id_eps = await this.resolveEps(dto, current.id_eps);
+    const id_eps = dto.origin === 'LABOR' ? null : await this.resolveEps(dto, current.id_eps);
     if (id_eps !== null && typeof id_eps === 'object') return id_eps;
     const id_arl = dto.origin === 'LABOR' ? (contract?.company?.arl?.id ?? null) : null;
     const cause: CauseDisability =

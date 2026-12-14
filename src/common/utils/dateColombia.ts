@@ -130,6 +130,16 @@ export const formatColombianISODate = (
   return `${year}-${month}-${day}`;
 };
 
+const MONTH_ABBREVIATIONS = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+
+/* Formatea una fecha con el mes abreviado en español (10 DIC 2026).*/
+export const formatColombianMonthAbbrDate = (
+  date: Date | string | number,
+): string => {
+  const [year, month, day] = formatColombianISODate(date).split('-');
+  return `${day} ${MONTH_ABBREVIATIONS[Number(month) - 1]} ${year}`;
+};
+
 /**
  * Convierte una fecha calendario a medianoche UTC, que es como Prisma guarda y devuelve las columnas de solo fecha (@db.Date).
  * @param date 'YYYY-MM-DD', Date de una columna @db.Date o timestamp*/
