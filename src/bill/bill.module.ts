@@ -9,12 +9,15 @@ import { PayrollCalculationService } from './services/payroll-calculation.servic
 import { ConfigurationModule } from 'src/configuration/configuration.module';
 import { HoursCalculationService } from './services/hours-calculation.service';
 import { BaseCalculationService } from './services/base-calculation.service';
+import { TransportAllowanceCalculationService } from './services/transport-allowance-calculation.service';
+import { TransportAllowanceModule } from 'src/transport-allowance/transport-allowance.module';
 
 @Module({
   imports: [
     AuthModule,
      forwardRef(() => OperationModule),
       ConfigurationModule,
+      TransportAllowanceModule,
     ],
   controllers: [BillController],
   providers: [
@@ -22,7 +25,8 @@ import { BaseCalculationService } from './services/base-calculation.service';
     WorkerGroupAnalysisService,
     PayrollCalculationService,
     HoursCalculationService,
-    BaseCalculationService
+    BaseCalculationService,
+    TransportAllowanceCalculationService,
   ],
   exports:[BillService],
 })

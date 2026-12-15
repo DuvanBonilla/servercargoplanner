@@ -19,6 +19,7 @@ import { Response } from 'express';
 import { Operation } from 'src/operation/entities/operation.entity';
 import { ModuleRef } from '@nestjs/core';
 import { OperationService } from 'src/operation/operation.service';
+import { TransportAllowanceCalculationService } from './services/transport-allowance-calculation.service';
 
 @Injectable()
 export class BillService {
@@ -32,7 +33,52 @@ export class BillService {
     private configurationService: ConfigurationService,
     @Inject(forwardRef(() => OperationService))
     private readonly operationService: OperationService,
+    private transportAllowanceService: TransportAllowanceCalculationService,
   ) { }
+
+  /**
+   * Auxilio de transporte de cada trabajador de una Bill: parte del valor diario que
+   * asume este servicio (valor del día / servicios con auxilio del trabajador ese día).
+   */
+  async getTransportAllowance(id: number) {
+    const bill = await this.prisma.bill.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        billDetails: {
+          select: {
+            id: true,
+            operationWorker: { select: { id: true, id_worker: true } },
+          },
+        },
+      },
+    });
+    if (!bill) return null;
+
+    const shares = await this.transportAllowanceService.getSharesByOperationWorker(
+      bill.billDetails.map((d) => d.operationWorker?.id).filter((v): v is number => !!v),
+    );
+
+    const workers = bill.billDetails.map((d) => {
+      const share = d.operationWorker ? shares.get(d.operationWorker.id) : undefined;
+      return {
+        id_bill_detail: d.id,
+        id_operation_worker: d.operationWorker?.id ?? null,
+        id_worker: d.operationWorker?.id_worker ?? null,
+        applies: !!share,
+        date: share?.date ?? null,
+        daily_value: share?.dailyValue ?? 0,
+        services_in_day: share?.servicesInDay ?? 0,
+        amount: share?.amount ?? 0,
+      };
+    });
+
+    return {
+      id_bill: bill.id,
+      total: Number(workers.reduce((sum, w) => sum + w.amount, 0).toFixed(2)),
+      workers,
+    };
+  }
   async create(createBillDto: CreateBillDto, userId: number) {
     console.log('=== [BillService] Iniciando creación de factura ===');
 
@@ -4790,6 +4836,7 @@ export class BillService {
       'F_FEN', //35 - F_FEN
       'Buque', //36 - Buque
       'Total Alimentación', //37 - Total de alimentación
+      'Total Auxilio Transporte', //37b - Auxilio de transporte asumido por este servicio (suma de sus trabajadores)
       'Solicitud SC', //38 - solicitud del servicio del cliente (service_request)
       'Subsede', //39 - Subsede
       'Usuario', //40 - Usuario
@@ -4840,6 +4887,7 @@ export class BillService {
       'Total Facturación',
       'Buque',
       'Alimentación',
+      'Auxilio Transporte',
       'Solicitud SC',
       'Subsede',
       'Usuario',
@@ -5036,6 +5084,17 @@ export class BillService {
         code_group: true,
       },
     });
+
+    // Auxilio de transporte por Operation_Worker: valor diario / servicios con auxilio del trabajador ese día
+    const transportShares = await this.transportAllowanceService.getSharesByOperationWorker(
+      bills.flatMap((b) =>
+        (b.billDetails || [])
+          .map((d) => d.operationWorker?.id)
+          .filter((v): v is number => !!v),
+      ),
+    );
+    const transportShareOf = (operationWorkerId?: number) =>
+      (operationWorkerId && transportShares.get(operationWorkerId)?.amount) || 0;
 
     // ✅ CREAR MAPS UNA SOLA VEZ
     // Alimentación de trabajador SIN código de grupo (registros antiguos en
@@ -5293,7 +5352,12 @@ export class BillService {
         totalBillHours.HFED, //34 HFED
         totalBillHours.HFEN,  //35 HFEN
         bill.operation?.motorShip ?? '', // 36 Buque
-        totalFeeding, //37 Total Alimentación 
+        totalFeeding, //37 Total Alimentación
+        Number(
+          (bill.billDetails || [])
+            .reduce((sum, detail) => sum + transportShareOf(detail.operationWorker?.id), 0)
+            .toFixed(2),
+        ), //37b Total Auxilio Transporte asumido por el servicio
         bill.operation?.clientProgramming?.service_request ?? '', //38 solicitud SC (service_request)
         bill.operation?.subSite?.name ?? 'N/A',//39 Subsede
         bill.user?.name ?? '', //40 Usuario
@@ -5426,6 +5490,7 @@ export class BillService {
           Number(detail.total_bill ?? 0), //34- Total Facturación
           bill.operation?.motorShip ?? '', //35- Buque
           feedingCount, //36- Alimentación (número de registros de alimentación para este trabajador en esta operación)
+          transportShareOf(detail.operationWorker?.id), //36b- Auxilio Transporte pagado al trabajador por este servicio
           bill.operation?.clientProgramming?.service_request ?? '', //37- solicitud del servicio del cliente (Solicitud SC)
           bill.operation?.subSite?.name ?? 'N/A', //38- Subsitio
           bill.user?.name ?? '', //39- Usuario
@@ -5686,7 +5751,8 @@ export class BillService {
       else if (
         header.includes('Facturación') ||
         header.includes('Nómina') ||
-        header.includes('Utilidad')
+        header.includes('Utilidad') ||
+        header.includes('Auxilio Transporte')
       ) {
         cell.numFmt = '"$"#,##0.00';
       }

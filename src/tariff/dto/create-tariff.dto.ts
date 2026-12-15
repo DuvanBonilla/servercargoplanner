@@ -100,6 +100,18 @@ export class CreateTariffDto {
   @IsOptional()
   holiday_surcharge?: number;
 
+  @ApiProperty({
+    example: 'YES',
+    required: false,
+    description:
+      'Transport allowance applies to this service. Paid once per worker per day and split across the services of that day. Defaults to YES for Santa Marta site tariffs, NO otherwise.',
+  })
+  @IsEnum(YES_NO, {
+    message: `transport_allowance must be one of: ${Object.values(YES_NO).join(', ')}`,
+  })
+  @IsOptional()
+  transport_allowance?: YES_NO;
+
   @ApiProperty({ example: '1.00' })
   @IsNumber()
   @Type(() => Number)
