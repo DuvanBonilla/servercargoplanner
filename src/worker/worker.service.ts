@@ -5,7 +5,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ValidationService } from 'src/common/validation/validation.service';
 import { ValidationUserSiteService } from 'src/common/validation/services/validation-user-site/validation-user-site.service';
 import { getColombianDateTime } from 'src/common/utils/dateColombia';
+import {
+  WorkerContractService,
+  isContractServiceError,
+} from 'src/worker-contract/worker-contract.service';
+import { formatColombianISODate } from 'src/common/utils/dateColombia';
 import { isPermissionActive } from 'src/common/utils/permission.utils';
+import { contractStart, startsWorkLater } from 'src/common/utils/work-start.utils';
+import { workersWithOpenMedicalAttention } from 'src/common/utils/medical-attention.utils';
 
 /**
  * Servicio para gestionar trabajadores
@@ -18,6 +25,7 @@ export class WorkerService {
     private prisma: PrismaService,
     private validationService: ValidationService,
     private validationUserSite: ValidationUserSiteService,
+    private workerContractService: WorkerContractService,
   ) {}
 
   /**
@@ -328,6 +336,9 @@ for (const permission of activePermissions) {
   }
 }
 
+    // Gestión de atención médica abierta: sin incapacidad ni permiso, no queda disponible
+    const medicalAttentionSet = await workersWithOpenMedicalAttention(this.prisma, workerIds);
+
 
     // =====================================================
     // ✅ PREPARAR ACTUALIZACIONES
@@ -350,10 +361,15 @@ for (const permission of activePermissions) {
 
       let correctStatus: string;
 
-      if (hasInability) {
+      // Aún no inicia (su contrato empieza después de hoy): no se puede asignar hasta esa fecha
+      if (worker.pendingStart) {
+        correctStatus = 'UNAVALIABLE';
+      } else if (hasInability) {
         correctStatus = 'DISABLE';
       } else if (hasPermission) {
         correctStatus = 'PERMISSION';
+      } else if (medicalAttentionSet.has(worker.id)) {
+        correctStatus = 'MEDICAL_ATTENTION';
       } else {
         if (worker.status === 'ASSIGNED') {
           continue;
@@ -460,16 +476,7 @@ for (const permission of activePermissions) {
       // console.log(`[WorkerService] ${requestId} - Validación área:`, validation['area']);
 
       // Si la validación falla, retorna el error
-      // if (
-      //   !validation['area'] ||
-      //   (validation['area'] && validation['area'].id_site !== id_site)
-      // ) {
-      //   return {
-      //     message: 'Not authorized to create worker in this area',
-      //     status: 409,
-      //   };
-      // }
-      // Si hay un error, retornarlo
+         // Si hay un error, retornarlo
       if (
         validation &&
         'status' in validation &&
@@ -486,11 +493,24 @@ for (const permission of activePermissions) {
         return { message: 'User ID is required', status: 400 };
       }
 
+      // Todo trabajador activo tiene contrato: se valida ANTES de crear el
+      // trabajador para no dejar registros (ni ids) a medias
+      const { contract, ...workerData } = createWorkerDto;
+      const preparedContract = await this.workerContractService.prepare(this.prisma, contract, {
+        status: createWorkerDto.status ?? 'AVALIABLE',
+        dateRetierment: createWorkerDto.dateRetierment ?? null,
+      });
+      if (isContractServiceError(preparedContract)) {
+        return { ...preparedContract, source: 'contract' };
+      }
+
       // console.log(`[WorkerService] Iniciando creación en base de datos...`);
 
       const response = await this.prisma.worker.create({
         data: {
-          ...createWorkerDto,
+          ...workerData,
+          // Queda disponible desde la fecha de inicio del contrato, no desde el día en que se registra
+          status: startsWorkLater(contract.startDate) ? 'UNAVALIABLE' : (workerData.status ?? 'AVALIABLE'),
           id_user: createWorkerDto.id_user,
         },
       });
@@ -539,8 +559,23 @@ for (const permission of activePermissions) {
         }
       }
 
-      // Si no hay conflictos post-creación, retornar el trabajador creado
-      return response;
+      // Si no hay conflictos post-creación, se registra su contrato
+      try {
+        const createdContract = await this.prisma.$transaction(async (tx) => {
+          await this.workerContractService.lockTable(tx);
+          return this.workerContractService.createPrepared(
+            tx,
+            response.id,
+            preparedContract,
+            requestingUserId ?? createWorkerDto.id_user!, // validado arriba
+          );
+        });
+        const worker = await this.prisma.worker.findUnique({ where: { id: response.id } });
+        return { ...worker, contract: createdContract };
+      } catch (error) {
+        await this.prisma.worker.delete({ where: { id: response.id } });
+        throw error;
+      }
     } catch (error) {
       throw new Error(String(error));
     }
@@ -711,17 +746,27 @@ for (const permission of activePermissions) {
               name: true,
             },
           },
+          // Fecha de inicio del trabajador = inicio de su contrato (vigente o próximo)
+          contracts: {
+            where: { startDate: { not: null } },
+            select: { startDate: true, endDate: true },
+          },
         },
         orderBy: {
           name: 'asc',
         },
       });
 
-      const result = response.map((res) => ({
-        ...res,
-        siteName: res.Site?.name,
-        areaName: res.jobArea?.name,
-      }));
+      const result = response.map(({ contracts, ...res }) => {
+        const start = contractStart(contracts);
+        return {
+          ...res,
+          siteName: res.Site?.name,
+          areaName: res.jobArea?.name,
+          contractStartDate: start.startDate,
+          pendingStart: start.pending,
+        };
+      });
 
       // // ✅ Lazy evaluation: Validar y corregir estado de cada worker en background
       // // No bloqueamos la respuesta, pero iniciamos validación en paralelo
@@ -765,6 +810,7 @@ for (const permission of activePermissions) {
         DEACTIVATED: 0,
         DISABLE: 0,
         PERMISSION: 0,
+        MEDICAL_ATTENTION: 0,
       };
       statusCounts.forEach((row) => {
         counts[row.status] = row._count._all;
@@ -897,13 +943,6 @@ async findById(id: number, id_site?: number) {
     if (id_site !== undefined && response.id_site !== id_site) {
       return { message: 'Not authorized to access this worker', status: 403 };
     }
-
-    // ✅ Lazy evaluation: Validar y corregir estado en background
-    // No bloqueamos la respuesta, iniciamos validación en paralelo
-    // this.updateWorkerStatus(response.id).catch((error) => {
-    //   console.error(`[WorkerService] Error during lazy status validation for worker ${response.id}:`, error);
-    // });
-
     return response;
   } catch (error) {
     console.error('[WorkerService] Error finding worker by ID:', error);
@@ -925,7 +964,7 @@ async findById(id: number, id_site?: number) {
       // ✅ OBTENER EL TRABAJADOR POR ID (sempre búsqueda simple)
       const currentWorker = await this.prisma.worker.findUnique({
         where: { id },
-        select: { status: true, code: true, payroll_code: true, id_site: true }
+        select: { status: true, code: true, payroll_code: true, id_site: true, dateRetierment: true, id_user: true }
       });
 
       if (!currentWorker) {
@@ -991,6 +1030,16 @@ async findById(id: number, id_site?: number) {
         }
       }
 
+      // Gestión de atención médica: solo se abre y se cierra por /medical-attention
+      if (updateWorkerDto.status && updateWorkerDto.status !== currentWorker.status) {
+        if (updateWorkerDto.status === 'MEDICAL_ATTENTION') {
+          return { message: 'Use POST /medical-attention to report a worker in medical attention', status: 409 };
+        }
+        if (currentWorker.status === 'MEDICAL_ATTENTION') {
+          return { message: 'The worker has an open medical attention case: close it before changing the status', status: 409 };
+        }
+      }
+
       // Si cambia de DEACTIVATED a AVALIABLE, verificar que el código no esté en uso
       if (currentWorker.status === 'DEACTIVATED' && updateWorkerDto.status === 'AVALIABLE') {
         // console.log(`[WorkerService] Detectado cambio de DEACTIVATED a AVALIABLE para worker ${id}`);
@@ -1034,13 +1083,85 @@ async findById(id: number, id_site?: number) {
         // // console.log(`[WorkerService] ✅ Códigos disponibles, permitiendo activación del worker ${id}`);
       }
 
+      // Contratos: reactivar exige el contrato nuevo en la misma petición; en
+      // cualquier otra edición los contratos se gestionan en /worker/:id/contracts
+      const { contract, ...workerChanges } = updateWorkerDto;
+      const reactivating =
+        currentWorker.status === 'DEACTIVATED' &&
+        updateWorkerDto.status !== undefined &&
+        updateWorkerDto.status !== 'DEACTIVATED';
+      let preparedContract: Awaited<ReturnType<WorkerContractService['prepare']>> | null = null;
+      if (reactivating) {
+        if (!contract) {
+          return {
+            status: 400,
+            message: 'contract is required to reactivate a DEACTIVATED worker',
+            source: 'contract',
+          };
+        }
+        if (currentWorker.dateRetierment && contract.startDate <= formatColombianISODate(currentWorker.dateRetierment)) {
+          return {
+            status: 409,
+            message: `contract startDate must be after the retirement date (${formatColombianISODate(currentWorker.dateRetierment)})`,
+            source: 'contract',
+          };
+        }
+        preparedContract = await this.workerContractService.prepare(this.prisma, contract, {
+          id,
+          status: updateWorkerDto.status!,
+          dateRetierment: null,
+        });
+        if (isContractServiceError(preparedContract)) {
+          return { ...preparedContract, source: 'contract' };
+        }
+      } else if (contract) {
+        return {
+          status: 400,
+          message: 'contract is only accepted when reactivating a DEACTIVATED worker; use POST /worker/:id/contracts',
+          source: 'contract',
+        };
+      }
+
+      // Al desactivar, la fecha de retiro pasa a ser la terminación del contrato
+      if (updateWorkerDto.status === 'DEACTIVATED' && updateWorkerDto.dateRetierment) {
+        const retirementError = await this.workerContractService.applyRetirementDate(
+          this.prisma,
+          id,
+          new Date(updateWorkerDto.dateRetierment),
+        );
+        if (retirementError) return retirementError;
+      }
         // ✅ Preparar datos de actualización
-      const dataToUpdate: any = { ...updateWorkerDto };
+      const dataToUpdate: any = { ...workerChanges };
       
       // ✅ Si cambia de DEACTIVATED a AVAILABLE, actualizar createAt
       if (currentWorker.status === 'DEACTIVATED' && updateWorkerDto.status === 'AVALIABLE') {
         // console.log(`[WorkerService] 📅 Actualizando createAt a fecha actual por reactivación`);
         dataToUpdate.createAt = new Date();
+      }
+
+      // Reactivación con un contrato que empieza después de hoy: disponible desde esa fecha
+      if (reactivating && contract && dataToUpdate.status === 'AVALIABLE' && startsWorkLater(contract.startDate)) {
+        dataToUpdate.status = 'UNAVALIABLE';
+      }
+
+      // Reactivación: histórico del retiro anterior, trabajador y contrato
+      // nuevo se guardan juntos (si algo falla no queda nada a medias)
+      if (reactivating && preparedContract && !isContractServiceError(preparedContract)) {
+        const prepared = preparedContract;
+        const userId = requestingUserId ?? currentWorker.id_user;
+        return await this.prisma.$transaction(async (tx) => {
+          await this.workerContractService.lockTable(tx);
+          await this.workerContractService.archiveRetirementIfNoHistory(
+            tx,
+            { id, dateRetierment: currentWorker.dateRetierment },
+            userId,
+          );
+          await tx.worker.update({ where: { id }, data: dataToUpdate });
+          const createdContract = await this.workerContractService.createPrepared(tx, id, prepared, userId);
+          const worker = await tx.worker.findUnique({ where: { id } });
+          return { ...worker, contract: createdContract };
+        });
       }
 
       // ✅ ACTUALIZAR SOLO POR ID (ya validamos acceso arriba)
@@ -1071,95 +1192,7 @@ async findById(id: number, id_site?: number) {
     }
   }
 
-  // async addWorkedHoursOnOperationEnd(operationId: number) {
-  //   // Obtener la operación y sus trabajadores
-  //   const operation = await this.prisma.operation.findUnique({
-  //     where: { id: operationId },
-  //     include: { workers: true },
-  //   });
-
-  //   if (!operation || !operation.dateEnd || !operation.timeEnd) return;
-
-  //   // Calcular horas trabajadas
-  //   const start = new Date(operation.dateStart);
-  //   const end = new Date(operation.dateEnd);
-
-  //   // Si tienes timeStart y timeEnd como string tipo "HH:mm"
-  //   const [startHour, startMin] = operation.timeStrat.split(':').map(Number);
-  //   const [endHour, endMin] = operation.timeEnd.split(':').map(Number);
-
-  //   start.setHours(startHour, startMin, 0, 0);
-  //   end.setHours(endHour, endMin, 0, 0);
-
-  //   const diffMs = end.getTime() - start.getTime();
-  //   const diffHours = diffMs / (1000 * 60 * 60);
-
-  //   // Sumar horas trabajadas a cada trabajador
-  //   for (const opWorker of operation.workers) {
-  //     await this.prisma.worker.update({
-  //       where: { id: opWorker.id_worker },
-  //       data: {
-  //         hoursWorked: {
-  //           increment: diffHours,
-  //         },
-  //       },
-  //     });
-  //   }
-  // }
-
-  // async addWorkedHoursOnOperationEnd(operationId: number) {
-  //   // Obtener los Operation_Worker asociados a la operación, con fechas y horas de cada uno
-  //   const operationWorkers = await this.prisma.operation_Worker.findMany({
-  //     where: { id_operation: operationId },
-  //     select: {
-  //       id_worker: true,
-  //       dateStart: true,
-  //       dateEnd: true,
-  //       timeStart: true,
-  //       timeEnd: true,
-  //     },
-  //   });
-
-  //   for (const opWorker of operationWorkers) {
-  //     // Validar que existan fechas y horas
-  //     if (
-  //       !opWorker.dateStart ||
-  //       !opWorker.dateEnd ||
-  //       !opWorker.timeStart ||
-  //       !opWorker.timeEnd
-  //     ) {
-  //       continue;
-  //     }
-
-  //     // Crear objetos Date para inicio y fin
-  //     const start = new Date(opWorker.dateStart);
-  //     const end = new Date(opWorker.dateEnd);
-
-  //     // Parsear horas y minutos
-  //     const [startHour, startMin] = opWorker.timeStart.split(':').map(Number);
-  //     const [endHour, endMin] = opWorker.timeEnd.split(':').map(Number);
-
-  //     start.setHours(startHour, startMin, 0, 0);
-  //     end.setHours(endHour, endMin, 0, 0);
-
-  //     const diffMs = end.getTime() - start.getTime();
-  //     const diffHours = diffMs / (1000 * 60 * 60);
-
-  //     // Solo sumar si la diferencia es positiva
-  //     if (diffHours > 0) {
-  //       await this.prisma.worker.update({
-  //         where: { id: opWorker.id_worker },
-  //         data: {
-  //           hoursWorked: {
-  //             increment: diffHours,
-  //           },
-  //         },
-  //       });
-  //     }
-  //   }
-  // }
-
-  async addWorkedHoursOnOperationEnd(operationId: number) {
+   async addWorkedHoursOnOperationEnd(operationId: number) {
     // console.log(`[WorkerService] Iniciando cálculo de horas trabajadas para operación ${operationId}`);
     
     const operationWorkers = await this.prisma.operation_Worker.findMany({
@@ -1213,82 +1246,7 @@ if (updates.length > 0) {
     // console.log(`[WorkerService] ✅ Finalizado cálculo de horas para operación ${operationId}`);
   }
 
-  /**
-   * Verifica y corrige el estado de workers que están ASSIGNED pero no tienen operaciones activas
-   * Este método es útil para corregir inconsistencias cuando una operación se marca como COMPLETED
-   * directamente en la BD sin pasar por el flujo normal
-   */
-  // async fixWorkerStatusForCompletedOperations() {
-  //   try {
-  //     // console.log('[WorkerService] 🔍 Verificando workers ASSIGNED sin operaciones activas...');
-
-  //     // 1. Obtener todos los workers con status ASSIGNED
-  //     const assignedWorkers = await this.prisma.worker.findMany({
-  //       where: { status: 'ASSIGNED' },
-  //       select: { id: true, dni: true, name: true },
-  //     });
-
-  //     // console.log(`[WorkerService] Encontrados ${assignedWorkers.length} workers con status ASSIGNED`);
-
-  //     let fixedCount = 0;
-  //     const workersFixed: Array<{ id: number; name: string; dni: string }> = [];
-
-  //     for (const worker of assignedWorkers) {
-  //       // 2. Verificar si el worker tiene operaciones activas (PENDING o INPROGRESS)
-  //       const activeOperations = 
-  //       await this.prisma.operation_Worker.findMany({
-  //         where: {
-  //           id_worker: worker.id,
-  //           operation: {
-  //             status: { in: ['PENDING', 'INPROGRESS'] },
-  //           },
-  //         },
-  //         include: {
-  //           operation: {
-  //             select: { id: true, status: true },
-  //           },
-  //         },
-  //       });
-
-  //       // 3. Si NO tiene operaciones activas, marcarlo como AVAILABLE
-  //       if (activeOperations.length === 0) {
-  //         // console.log(
-  //         //   `[WorkerService] ✅ Worker ${worker.id} (${worker.name}) no tiene operaciones activas. Marcando como AVAILABLE...`,
-  //         // );
-
-  //         await this.prisma.worker.update({
-  //           where: { id: worker.id },
-  //           data: { status: 'AVALIABLE' },
-  //         });
-
-  //         fixedCount++;
-  //         workersFixed.push({
-  //           id: worker.id,
-  //           name: worker.name,
-  //           dni: worker.dni,
-  //         });
-  //       } else {
-  //         // console.log(
-  //         //   `[WorkerService] ℹ️ Worker ${worker.id} (${worker.name}) tiene ${activeOperations.length} operación(es) activa(s):`,
-  //         //   activeOperations.map((op) => `Op ${op.operation.id} (${op.operation.status})`).join(', '),
-  //         // );
-  //       }
-  //     }
-
-  //     const summary = {
-  //       totalAssigned: assignedWorkers.length,
-  //       fixedToAvailable: fixedCount,
-  //       stillAssigned: assignedWorkers.length - fixedCount,
-  //       workersFixed,
-  //     };
-
-  //     // console.log('[WorkerService] 📊 Resumen de corrección:', summary);
-  //     return summary;
-  //   } catch (error) {
-  //     console.error('[WorkerService] ❌ Error verificando estado de workers:', error);
-  //     throw error;
-  //   }
-  // }
+ 
   async fixWorkerStatusForCompletedOperations() {
   try {
     // =====================================================

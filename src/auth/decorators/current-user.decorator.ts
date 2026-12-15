@@ -99,8 +99,10 @@ export const CurrentUser = createParamDecorator(
           request.isGH !== undefined
             ? request.isGH
             : request.user?.role === Role.GH ||
+              request.user?.role === Role.NOMINA ||
               request.user?.role === Role.RECEPTION ||
               request.userPayload?.role === Role.GH ||
+              request.userPayload?.role === Role.NOMINA ||
               request.userPayload?.role === Role.RECEPTION;
         break;  
       default:

@@ -133,6 +133,18 @@ export class OperationsCronService {
    * Actualiza los trabajadores con incapacidades expiradas
    */
 
+/**
+ * Habilita a los trabajadores cuya fecha de inicio de labores llegó
+ */
+@Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: 'America/Bogota' })
+async handleActivateWorkersStartingWork() {
+  try {
+    await this.updateWorker.activateWorkersStartingWork();
+  } catch (error) {
+    this.logger.error('Error activating workers starting work:', error);
+  }
+}
+
 @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT, { timeZone: 'America/Bogota' })
 async handleUpdateWorkersWithExpiredInabilities() {
   try {

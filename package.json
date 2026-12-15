@@ -15,6 +15,9 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/src/main.js",
+    "extractor": "cd extractor && .venv\\Scripts\\python -m uvicorn app.main:app --host 127.0.0.1 --port 8001",
+    "start:local": "concurrently -n nest,lector -c blue,green \"npm:start\" \"npm:extractor\"",
+    "start:dev:local": "concurrently -n nest,lector -c blue,green \"npm:start:dev\" \"npm:extractor\"",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest",
     "test:watch": "jest --watch",
@@ -22,7 +25,6 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "doc": "ts-node generate.ts"
-  
   },
   "dependencies": {
     "@nestjs/cache-manager": "^3.0.0",
@@ -33,9 +35,11 @@
     "@nestjs/mapped-types": "*",
     "@nestjs/passport": "^11.0.5",
     "@nestjs/platform-express": "^11.0.1",
+    "@nestjs/platform-socket.io": "^11.2.12",
     "@nestjs/schedule": "^5.0.1",
     "@nestjs/swagger": "^11.0.5",
     "@nestjs/throttler": "^6.4.0",
+    "@nestjs/websockets": "^11.2.12",
     "@prisma/client": "^6.4.1",
     "bcrypt": "^5.1.1",
     "cache-manager": "^6.4.0",
@@ -49,6 +53,7 @@
     "passport-jwt": "^4.0.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "socket.io": "^4.8.4",
     "uuid": "^11.1.0"
   },
   "devDependencies": {
@@ -67,6 +72,7 @@
     "@types/passport-jwt": "^4.0.1",
     "@types/supertest": "^6.0.2",
     "@types/uuid": "^10.0.0",
+    "concurrently": "^9.2.1",
     "copyfiles": "^2.4.1",
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
@@ -77,6 +83,7 @@
     "prettier": "^3.4.2",
     "prisma": "^6.4.1",
     "rimraf": "^6.0.1",
+    "socket.io-client": "^4.8.4",
     "source-map-support": "^0.5.21",
     "supertest": "^7.0.0",
     "ts-jest": "^29.2.5",
@@ -88,7 +95,10 @@
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.20.0"
   },
-  "engines": { "node": "22.x", "npm": "10.x" },
+  "engines": {
+    "node": "22.x",
+    "npm": "10.x"
+  },
   "jest": {
     "moduleFileExtensions": [
       "js",

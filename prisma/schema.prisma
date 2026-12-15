@@ -14,6 +14,8 @@ model User {
   username          String              @unique
   password          String
   phone             String
+  /// Correo para avisos del sistema (gestión de atención médica, incapacidades)
+  email             String?
   role              Role                @default(ADMIN)
   occupation        String
   status            StatusActivation    @default(ACTIVE)
@@ -22,6 +24,10 @@ model User {
   clientProgramming ClientProgramming[]
   inChargeOperation InChargeOperation[]
   inability         Inability[]
+  inabilityFollowUps InabilityFollowUp[]
+  inabilityFollowUpsVoided InabilityFollowUp[] @relation("InabilityFollowUpVoider")
+  inabilityReceptionsReceived InabilityReception[] @relation("InabilityReceptionReceiver")
+  inabilityReceptionsReviewed InabilityReception[] @relation("InabilityReceptionReviewer")
   permissions       Permission[]
   areas             JobArea[]
   operation         Operation[]
@@ -41,6 +47,18 @@ model User {
   zones             Zone[]
   assignedSubSites  UserSubSite[]
   assignedAreas     UserJobArea[]
+  Eps               Eps[]
+  Arl               Arl[]
+  Company           Company[]
+  WorkerContract    WorkerContract[]
+  MinimumWage       MinimumWage[]
+  AiUsageLog        AiUsageLog[]
+  medicalAttentionsReported MedicalAttention[] @relation("MedicalAttentionReporter")
+  medicalAttentionsClosed   MedicalAttention[] @relation("MedicalAttentionCloser")
+  medicalAttentionsSupervised MedicalAttention[] @relation("MedicalAttentionSupervisors")
+  contractNotices   ContractPeriod[]  @relation("ContractPeriodNotice")
+  notificationsCreated      Notification[]
+  notificationReads         NotificationRead[]
 
   @@index([id_site])
   @@index([id_subsite])
@@ -67,17 +85,17 @@ model UserJobArea {
 }
 
 model JobArea {
-  id         Int              @id @default(autoincrement())
-  name       String
-  id_user    Int
-  status     StatusActivation @default(ACTIVE)
-  user       User             @relation(fields: [id_user], references: [id])
-  operations Operation[]
-  workers    Worker[]
-  Site       Site             @relation(fields: [id_site], references: [id])
-  id_site    Int              @default(1)
-  id_subsite Int?
-  subSite    SubSite?         @relation(fields: [id_subsite], references: [id])
+  id            Int              @id @default(autoincrement())
+  name          String
+  id_user       Int
+  status        StatusActivation @default(ACTIVE)
+  user          User             @relation(fields: [id_user], references: [id])
+  operations    Operation[]
+  workers       Worker[]
+  Site          Site             @relation(fields: [id_site], references: [id])
+  id_site       Int              @default(1)
+  id_subsite    Int?
+  subSite       SubSite?         @relation(fields: [id_subsite], references: [id])
   assignedUsers UserJobArea[]
 
   @@index([id_user])
@@ -130,6 +148,10 @@ model Worker {
   id_site          Int                @default(1)
   id_subsite       Int?
   subSite          SubSite?           @relation(fields: [id_subsite], references: [id])
+  contracts        WorkerContract[]
+  aiUsageLogs      AiUsageLog[]
+  medicalAttentions MedicalAttention[]
+  inabilityReceptions InabilityReception[]
 
   @@index([id_area])
   @@index([id_user])
@@ -304,6 +326,8 @@ model CalledAttention {
   createAt    DateTime  @default(now())
   user        User      @relation(fields: [id_user], references: [id])
   worker      Worker    @relation(fields: [dni_worker], references: [dni])
+  /// Gestión de atención médica que generó esta falta (inasistencia) al cerrarse
+  medicalAttention MedicalAttention?
 
   @@index([id_user])
 }
@@ -340,10 +364,130 @@ model WorkerFeeding {
   @@index([dateFeeding])
 }
 
+model Eps {
+  id          Int              @id @default(autoincrement())
+  name        String           @unique
+  nit         String           @unique
+  status      StatusActivation @default(ACTIVE)
+  inabilities Inability[]
+  id_user     Int
+  user        User             @relation(fields: [id_user], references: [id])
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([id_user])
+}
+
+model Arl {
+  id          Int              @id @default(autoincrement())
+  name        String           @unique
+  nit         String           @unique
+  status      StatusActivation @default(ACTIVE)
+  companies   Company[]
+  inabilities Inability[]
+  id_user     Int
+  user        User             @relation(fields: [id_user], references: [id])
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([id_user])
+}
+
+model Company {
+  id          Int              @id @default(autoincrement())
+  name        String           @unique
+  nit         String           @unique
+  status      StatusActivation @default(ACTIVE)
+  id_arl      Int?
+  arl         Arl?             @relation(fields: [id_arl], references: [id], onDelete: Restrict)
+  contracts   WorkerContract[]
+  inabilities Inability[]
+  id_user     Int
+  user        User             @relation(fields: [id_user], references: [id])
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([id_user])
+  @@index([id_arl])
+}
+
+/// Consumo de modelos de IA (lectura de certificados). Cada llamada registra
+/// tokens y costo para consultar el gasto mensual.
+model AiUsageLog {
+  id           Int      @id @default(autoincrement())
+  provider     String
+  model        String
+  /// Para qué se usó, ej. INABILITY_CERTIFICATE
+  purpose      String
+  inputTokens  Int
+  outputTokens Int
+  totalTokens  Int
+  costUsd      Decimal  @db.Decimal(12, 6)
+  id_user      Int
+  user         User     @relation(fields: [id_user], references: [id])
+  id_worker    Int?
+  worker       Worker?  @relation(fields: [id_worker], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([id_user])
+  @@index([id_worker])
+}
+
+/// Salario mínimo legal mensual vigente (SMMLV) por año. Define la base
+/// mínima del IBC: ningún IBC puede ser inferior a 1 SMMLV del año.
+model MinimumWage {
+  id        Int      @id @default(autoincrement())
+  year      Int      @unique
+  /// Valor mensual en pesos colombianos
+  value     Int
+  id_user   Int
+  user      User     @relation(fields: [id_user], references: [id])
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([id_user])
+}
+
+/// Contrato de un trabajador con una empresa. Los contratos terminados no se
+/// borran: forman el histórico laboral. isLegacy = registro creado al reactivar
+/// un trabajador DEACTIVATED sin historial (solo conserva su fecha de retiro).
+model WorkerContract {
+  id           Int           @id @default(autoincrement())
+  id_worker    Int
+  worker       Worker        @relation(fields: [id_worker], references: [id])
+  id_company   Int?
+  company      Company?      @relation(fields: [id_company], references: [id], onDelete: Restrict)
+  startDate    DateTime?     @db.Date
+  endDate      DateTime?     @db.Date
+  workerType   WorkerType?
+  contractType ContractType?
+  isLegacy     Boolean       @default(false)
+  /// Trabajador reubicado: el contrato sigue vigente sin fecha de terminación hasta que se cierre
+  isRelocated  Boolean       @default(false)
+  inabilities  Inability[]
+  /// Periodos de 3 meses del contrato prorrogable (FIXED_3_MONTHS_RENEWABLE)
+  periods      ContractPeriod[]
+  id_user      Int
+  user         User          @relation(fields: [id_user], references: [id])
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([id_worker])
+  @@index([id_company])
+  @@index([id_user])
+  @@index([endDate])
+}
+
+/// Incapacidad o licencia de un trabajador. Las registradas antes del módulo de
+/// recobro solo tienen fechas, type y cause; los demás campos quedan vacíos.
+/// Contrato, empresa, EPS, ARL e IBC se copian al registrar para no alterar el
+/// histórico si después cambian.
 model Inability {
   id               Int             @id @default(autoincrement())
   dateDisableStart DateTime        @db.Date
   dateDisableEnd   DateTime        @db.Date
+  /// Clasificación confirmada por el usuario (el sistema la sugiere con el historial)
   type             TypeDisability
   cause            CauseDisability
   id_worker        Int
@@ -353,8 +497,244 @@ model Inability {
   user             User            @relation(fields: [id_user], references: [id])
   worker           Worker          @relation(fields: [id_worker], references: [id])
 
+  origin              InabilityOrigin?
+  /// Clasificación impresa en el certificado (puede diferir de type)
+  certificateType     TypeDisability?
+  /// Incapacidad anterior de la que esta es prórroga
+  id_extension_of     Int?
+  extensionOf         Inability?       @relation("InabilityExtension", fields: [id_extension_of], references: [id], onDelete: Restrict)
+  extensions          Inability[]      @relation("InabilityExtension")
+  days                Int?
+  certificateNumber   String?
+  authorizationNumber String?
+  /// Radicado de la EPS/ARL (cambia si se rechaza y se vuelve a radicar)
+  entityFilingNumber  String?
+  /// Fecha en que se radicó ante la EPS/ARL
+  entityFilingDate    DateTime?        @db.Date
+  /// Número de liquidación único de la EPS/ARL
+  nail                String?
+  issueDate           DateTime?        @db.Date
+  diagnosisPrincipal  String?
+  /// Todos los diagnósticos relacionados del certificado (la prórroga se detecta por cualquiera)
+  diagnosesRelated    String[]         @default([])
+  ipsName             String?
+  ipsCode             String?
+  /// IPS adscrita a la red de la EPS: 30 días para radicar; si no, 15
+  ipsInNetwork        Boolean?
+  professionalName    String?
+  /// IBC mensual digitado al registrar (>= SMMLV del año de inicio)
+  ibc                 Int?
+  id_contract         Int?
+  contract            WorkerContract?  @relation(fields: [id_contract], references: [id], onDelete: Restrict)
+  id_company          Int?
+  company             Company?         @relation(fields: [id_company], references: [id], onDelete: Restrict)
+  id_eps              Int?
+  eps                 Eps?             @relation(fields: [id_eps], references: [id], onDelete: Restrict)
+  id_arl              Int?
+  arl                 Arl?             @relation(fields: [id_arl], references: [id], onDelete: Restrict)
+  /// Días de contrato cumplidos al inicio (regla de los 28 días)
+  contractDays        Int?
+  /// Días acumulados de la cadena de prórrogas antes de esta incapacidad
+  chainDaysBefore     Int?
+  /// Prórroga cuya anterior está fuera del sistema: inicio de la INICIAL y días acumulados digitados
+  externalChainStart  DateTime?        @db.Date
+  externalChainDays   Int?
+  companyDays         Int?
+  entityDays          Int?
+  pensionFundDays     Int?
+  filingDeadline      DateTime?        @db.Date
+  /// Ruta relativa del certificado en el almacenamiento de archivos
+  documentPath        String?
+  documentName        String?
+  /// MATCH = cédula leída igual al trabajador; CONFIRMED = no se leyó y el usuario la confirmó
+  documentCheck       String?
+  /// Lectura completa del certificado (texto literal y liquidación), para auditoría
+  extractedData       Json?
+  observation         String?
+  /// Estado actual del recobro; lo deja el último evento del seguimiento
+  recoveryStatus      InabilityRecoveryStatus @default(PENDING)
+  /// Valor aprobado por la EPS/ARL en su liquidación
+  approvedAmount      Decimal?         @db.Decimal(14, 2)
+  /// Lo que paga la empresa al trabajador por sus días, según la tabla de pagos
+  companyAmount       Decimal?         @db.Decimal(14, 2)
+  /// Lo que la empresa realmente le pagó al trabajador por sus días (p. ej. el valor de su labor,
+  /// que puede ser distinto al calculado por la tabla de pagos)
+  companyApprovedAmount Decimal?       @db.Decimal(14, 2)
+  /// Lo que debe pagar la EPS/ARL y el fondo de pensiones según la tabla de pagos (lo que se recobra)
+  entityAmount        Decimal?         @db.Decimal(14, 2)
+  followUps           InabilityFollowUp[]
+  medicalAttentions   MedicalAttention[]
+  receptions          InabilityReception[]
+
   @@index([id_worker])
   @@index([id_user])
+  @@index([recoveryStatus])
+  @@index([id_extension_of])
+  @@index([id_contract])
+  @@index([id_company])
+  @@index([id_eps])
+  @@index([id_arl])
+}
+
+/// Historial del recobro: radicaciones, PQR, pagos, rechazos, notas y cambios de datos
+model InabilityFollowUp {
+  id             Int                     @id @default(autoincrement())
+  id_inability   Int
+  inability      Inability               @relation(fields: [id_inability], references: [id], onDelete: Cascade)
+  type           InabilityFollowUpType
+  eventDate      DateTime                @db.Date
+  /// Estado del recobro que dejó este evento
+  recoveryStatus InabilityRecoveryStatus
+  filingNumber   String?
+  nail           String?
+  pqrNumber      String?
+  amount         Decimal?                @db.Decimal(14, 2)
+  days           Int?
+  /// PAYMENT: quién pagó (la EPS/ARL o el fondo de pensiones en los días 181-540)
+  payer          RecoveryPayer?
+  description    String?
+  id_user        Int
+  user           User                    @relation(fields: [id_user], references: [id])
+  createAt       DateTime                @default(now())
+  /// El historial no se borra: un registro equivocado se anula (queda visible y deja de contar)
+  voidedAt       DateTime?
+  id_voided_by   Int?
+  voidedBy       User?                   @relation("InabilityFollowUpVoider", fields: [id_voided_by], references: [id])
+  voidReason     String?
+
+  @@index([id_inability])
+  @@index([id_user])
+}
+
+/// Certificado de incapacidad recibido por Recepción. Se lee UNA sola vez (la lectura queda aquí,
+/// con la huella del archivo); Nómina lo revisa y registra la incapacidad sin volver a leerlo.
+model InabilityReception {
+  id               Int                 @id @default(autoincrement())
+  id_worker        Int
+  worker           Worker              @relation(fields: [id_worker], references: [id])
+  id_site          Int
+  site             Site                @relation(fields: [id_site], references: [id])
+  /// Cómo llegó el certificado
+  channel          ReceptionChannel
+  /// Se recibió el original físico
+  originalReceived Boolean             @default(false)
+  observation      String?
+  /// SHA-256 del archivo: el mismo archivo no se recibe ni se lee dos veces
+  fileHash         String
+  documentPath     String
+  documentName     String
+  mimetype         String
+  size             Int
+  /// Lectura del certificado (IA o lector local), hecha una sola vez al recibir
+  extractedData    Json?
+  status           ReceptionStatus     @default(PENDING)
+  id_received_by   Int
+  receivedBy       User                @relation("InabilityReceptionReceiver", fields: [id_received_by], references: [id])
+  createAt         DateTime            @default(now())
+  /// Quién la registró o la devolvió y cuándo
+  id_reviewed_by   Int?
+  reviewedBy       User?               @relation("InabilityReceptionReviewer", fields: [id_reviewed_by], references: [id])
+  reviewedAt       DateTime?
+  returnReason     String?
+  id_inability     Int?
+  inability        Inability?          @relation(fields: [id_inability], references: [id], onDelete: SetNull)
+  /// Aviso a Nómina (con él se sabe quién lo vio)
+  id_notification  Int?
+
+  @@index([id_site, status])
+  @@index([fileHash])
+  @@index([id_worker])
+}
+
+/// Gestión de atención médica: el trabajador avisa que está enfermo y aún no trae certificado.
+/// Mientras está abierta el trabajador queda en MEDICAL_ATTENTION y no se puede asignar.
+model MedicalAttention {
+  id               Int                          @id @default(autoincrement())
+  id_worker        Int
+  worker           Worker                       @relation(fields: [id_worker], references: [id])
+  id_site          Int
+  site             Site                         @relation(fields: [id_site], references: [id])
+  /// Fecha del reporte (día de Colombia)
+  reportDate       DateTime                     @db.Date
+  observation      String
+  /// Estado del trabajador antes del reporte (auditoría)
+  previousStatus   Status
+  status           MedicalAttentionStatus       @default(OPEN)
+  id_reported_by   Int
+  reportedBy       User                         @relation("MedicalAttentionReporter", fields: [id_reported_by], references: [id])
+  /// Supervisores a cargo que se notifican (si reporta un supervisor, es él mismo)
+  supervisors      User[]                       @relation("MedicalAttentionSupervisors")
+  /// Falta de inasistencia creada al cerrar el caso
+  id_called_attention Int?                      @unique
+  calledAttention  CalledAttention?             @relation(fields: [id_called_attention], references: [id], onDelete: SetNull)
+  closedAt         DateTime?
+  id_closed_by     Int?
+  closedBy         User?                        @relation("MedicalAttentionCloser", fields: [id_closed_by], references: [id])
+  closeReason      MedicalAttentionCloseReason?
+  /// Texto del concepto cuando es OTHER
+  closeReasonOther String?
+  /// Disciplinario o no (cierre manual; null en cierres por incapacidad registrada)
+  processType      MedicalAttentionProcessType?
+  closeObservation String?
+  /// Incapacidad que cerró el caso
+  id_inability     Int?
+  inability        Inability?                   @relation(fields: [id_inability], references: [id], onDelete: SetNull)
+  /// Cuándo se avisó a GH que el caso sigue abierto
+  reminderSentAt   DateTime?
+  createAt         DateTime                     @default(now())
+  updateAt         DateTime                     @updatedAt
+
+  @@index([id_worker])
+  @@index([id_site, status])
+  @@index([id_inability])
+}
+
+/// Notificación del sistema para los usuarios de unos roles en una sede (se guarda en BD)
+model Notification {
+  id            Int                @id @default(autoincrement())
+  type          NotificationType
+  title         String
+  message       String
+  /// Roles que la reciben (SUPERADMIN la ve en todas las sedes si su rol está incluido)
+  roles         Role[]
+  /// Usuarios que la reciben aunque su rol no esté en roles (p. ej. el supervisor a cargo)
+  userIds       Int[]              @default([])
+  /// Sede (null = todas las sedes)
+  id_site       Int?
+  site          Site?              @relation(fields: [id_site], references: [id])
+  /// Registro relacionado, p. ej. MEDICAL_ATTENTION / INABILITY
+  entityType    String?
+  entityId      Int?
+  id_created_by Int?
+  createdBy     User?              @relation(fields: [id_created_by], references: [id])
+  createAt      DateTime           @default(now())
+  reads         NotificationRead[]
+
+  @@index([id_site, createAt])
+  @@index([entityType, entityId])
+}
+
+/// Quién leyó cada notificación y cuándo
+model NotificationRead {
+  id_notification Int
+  notification    Notification @relation(fields: [id_notification], references: [id], onDelete: Cascade)
+  id_user         Int
+  user            User         @relation(fields: [id_user], references: [id], onDelete: Cascade)
+  readAt          DateTime     @default(now())
+
+  @@id([id_notification, id_user])
+  @@index([id_user])
+}
+
+/// Catálogo CIE-10 (código y nombre) para buscar diagnósticos
+model Cie10 {
+  code        String   @id @db.VarChar(10)
+  description String
+  /// Código y nombre en minúsculas y sin tildes, para buscar
+  searchText  String
+  /// Archivo o sitio del que se cargó
+  source      String
+  updateAt    DateTime @default(now()) @updatedAt
 }
 
 model Permission {
@@ -415,6 +795,9 @@ model Site {
   id_user           Int?                @default(36)
   user              User?               @relation("SiteCreator", fields: [id_user], references: [id])
   zones             Zone[]
+  medicalAttentions MedicalAttention[]
+  notifications     Notification[]
+  inabilityReceptions InabilityReception[]
 }
 
 model SubSite {
@@ -575,51 +958,50 @@ model Configuration {
 }
 
 model Bill {
-  id                Int                 @id @default(autoincrement())
+  id                Int          @id @default(autoincrement())
   id_operation      Int
-  operation         Operation           @relation(fields: [id_operation], references: [id])
+  operation         Operation    @relation(fields: [id_operation], references: [id])
   // id_tariff         Int
   // tariff            Tariff    @relation(fields: [id_tariff], references: [id])
   amount            Decimal?   @db.Decimal(15, 3)
   // Cantidad de facturación (servicio alternativo). NULL = usar `amount` (facturas anteriores)
   amount_bill       Decimal?   @db.Decimal(15, 3)
   number_of_workers Int
-  total_bill        Decimal             @db.Decimal(15, 3)
-  total_paysheet    Decimal             @db.Decimal(15, 3)
+  total_bill        Decimal      @db.Decimal(15, 3)
+  total_paysheet    Decimal      @db.Decimal(15, 3)
   week_number       Int
-  status            BillStatus          @default(ACTIVE)
-  number_of_hours   Decimal?            @db.Decimal(15, 3)
-  HOD               Decimal?            @db.Decimal(15, 3)
-  HON               Decimal?            @db.Decimal(15, 3)
-  HED               Decimal?            @db.Decimal(15, 3)
-  HEN               Decimal?            @db.Decimal(15, 3)
-  HFOD              Decimal?            @db.Decimal(15, 3)
-  HFON              Decimal?            @db.Decimal(15, 3)
-  HFED              Decimal?            @db.Decimal(15, 3)
-  HFEN              Decimal?            @db.Decimal(15, 3)
-  FAC_HOD           Decimal?            @db.Decimal(15, 3)
-  FAC_HON           Decimal?            @db.Decimal(15, 3)
-  FAC_HED           Decimal?            @db.Decimal(15, 3)
-  FAC_HEN           Decimal?            @db.Decimal(15, 3)
-  FAC_HFOD          Decimal?            @db.Decimal(15, 3)
+  status            BillStatus   @default(ACTIVE)
+  number_of_hours   Decimal?     @db.Decimal(15, 3)
+  HOD               Decimal?     @db.Decimal(15, 3)
+  HON               Decimal?     @db.Decimal(15, 3)
+  HED               Decimal?     @db.Decimal(15, 3)
+  HEN               Decimal?     @db.Decimal(15, 3)
+  HFOD              Decimal?     @db.Decimal(15, 3)
+  HFON              Decimal?     @db.Decimal(15, 3)
+  HFED              Decimal?     @db.Decimal(15, 3)
+  HFEN              Decimal?     @db.Decimal(15, 3)
+  FAC_HOD           Decimal?     @db.Decimal(15, 3)
+  FAC_HON           Decimal?     @db.Decimal(15, 3)
+  FAC_HED           Decimal?     @db.Decimal(15, 3)
+  FAC_HEN           Decimal?     @db.Decimal(15, 3)
+  FAC_HFOD          Decimal?     @db.Decimal(15, 3)
   id_group          String?
-  FAC_HFON          Decimal?            @db.Decimal(15, 3)
-  FAC_HFED          Decimal?            @db.Decimal(15, 3)
-  FAC_HFEN          Decimal?            @db.Decimal(15, 3)
-  createdAt         DateTime            @default(now())
-  updatedAt         DateTime            @updatedAt
+  FAC_HFON          Decimal?     @db.Decimal(15, 3)
+  FAC_HFED          Decimal?     @db.Decimal(15, 3)
+  FAC_HFEN          Decimal?     @db.Decimal(15, 3)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
   // operation_duration Float? @default(0)
   id_user           Int
-  user              User                @relation(fields: [id_user], references: [id])
+  user              User         @relation(fields: [id_user], references: [id])
   billDetails       BillDetail[]
-  group_hours       Decimal?            @db.Decimal(15, 3)
+  group_hours       Decimal?     @db.Decimal(15, 3)
   observation       String?
   fileCode          String?
-  dateStart_group   DateTime?           @db.Date
+  dateStart_group   DateTime?    @db.Date
   timeStart_group   String?
-  dateEnd_group     DateTime?           @db.Date
+  dateEnd_group     DateTime?    @db.Date
   timeEnd_group     String?
-  tariffSnapshot    BillTariffSnapshot?
 
   @@index([id_operation])
   @@index([id_user])
@@ -725,18 +1107,17 @@ model BillDetailSnapshot {
 }
 
 model BillDetail {
-  id                  Int                 @id @default(autoincrement())
+  id                  Int              @id @default(autoincrement())
   id_bill             Int
-  bill                Bill                @relation(fields: [id_bill], references: [id])
+  bill                Bill             @relation(fields: [id_bill], references: [id])
   id_operation_worker Int
-  operationWorker     Operation_Worker    @relation(fields: [id_operation_worker], references: [id])
-  pay_unit            Decimal?            @db.Decimal(15, 3)
-  pay_rate            Decimal?            @db.Decimal(15, 3)
-  total_bill          Decimal?            @db.Decimal(15, 3)
-  total_paysheet      Decimal?            @db.Decimal(15, 3)
-  createdAt           DateTime            @default(now())
-  updatedAt           DateTime            @updatedAt
-  snapshot            BillDetailSnapshot?
+  operationWorker     Operation_Worker @relation(fields: [id_operation_worker], references: [id])
+  pay_unit            Decimal?         @db.Decimal(15, 3)
+  pay_rate            Decimal?         @db.Decimal(15, 3)
+  total_bill          Decimal?         @db.Decimal(15, 3)
+  total_paysheet      Decimal?         @db.Decimal(15, 3)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
 
   @@index([id_bill])
   @@index([id_operation_worker])
@@ -755,9 +1136,54 @@ enum YES_NO {
   NO
 }
 
+enum WorkerType {
+  OPERATIVE
+  ADMINISTRATIVE
+}
+
+/// Modalidad del contrato: define la fecha de terminación calculada,
+/// el plazo máximo y los días de alerta antes de terminar.
+enum ContractType {
+  OBRA_LABOR
+  FIXED_13_WEEKS
+  /// 3 meses prorrogable: GH lo aprueba a 1 año (inicial + 3 prórrogas de 3 meses)
+  FIXED_3_MONTHS_RENEWABLE
+  FIXED_1_YEAR
+  INDEFINITE
+  APPRENTICESHIP
+}
+
 enum TypeDisability {
   INITIAL
   EXTENSION
+}
+
+/// Origen de la incapacidad: GENERAL = enfermedad general/común (incluye
+/// accidente de tránsito), LABOR = accidente o enfermedad laboral
+enum InabilityOrigin {
+  GENERAL
+  LABOR
+  MATERNITY
+  PATERNITY
+}
+
+enum InabilityRecoveryStatus {
+  PENDING
+  FILED
+  IN_RECOVERY
+  PARTIALLY_PAID
+  PAID
+  REJECTED
+  NOT_APPLICABLE
+}
+
+enum InabilityFollowUpType {
+  FILING
+  PQR
+  PAYMENT
+  REJECTION
+  NOTE
+  DATA_CHANGE
 }
 
 enum CauseDisability {
@@ -780,6 +1206,7 @@ enum Role {
   SUPERVISOR
   PROGRAMMER
   RECEPTION
+  NOMINA
 }
 
 enum Status {
@@ -789,6 +1216,63 @@ enum Status {
   DEACTIVATED
   DISABLE
   PERMISSION
+  MEDICAL_ATTENTION
+}
+
+/// Quién paga un recobro: la EPS/ARL de la incapacidad o el fondo de pensiones
+enum RecoveryPayer {
+  ENTITY
+  PENSION_FUND
+}
+
+enum ReceptionChannel {
+  PHYSICAL
+  WHATSAPP
+  EMAIL
+  OTHER
+}
+
+enum ReceptionStatus {
+  /// Recibida, falta que Nómina la registre
+  PENDING
+  /// Nómina registró la incapacidad
+  REGISTERED
+  /// Nómina la devolvió a Recepción (ilegible, de otro trabajador...)
+  RETURNED
+}
+
+enum MedicalAttentionStatus {
+  OPEN
+  CLOSED
+}
+
+enum MedicalAttentionCloseReason {
+  /// Se registró la incapacidad del trabajador
+  INABILITY_REGISTERED
+  /// Volvió a trabajar sin certificado (histórico: ya no se ofrece al cerrar)
+  RETURNED_TO_WORK
+  /// Sin triaje
+  WITHOUT_TRIAGE
+  /// Con triaje
+  WITH_TRIAGE
+  /// Volvió con incapacidad (cierre manual; si se registra la incapacidad se usa INABILITY_REGISTERED)
+  RETURNED_WITH_INABILITY
+  /// Otro: el texto va en closeReasonOther
+  OTHER
+}
+
+enum MedicalAttentionProcessType {
+  DISCIPLINARY
+  NON_DISCIPLINARY
+}
+
+enum NotificationType {
+  MEDICAL_ATTENTION_OPENED
+  MEDICAL_ATTENTION_CLOSED
+  MEDICAL_ATTENTION_REMINDER
+  INABILITY_RECEIVED
+  INABILITY_RETURNED
+  CONTRACT_NOTICE_DUE
 }
 
 enum StatusOperation {
@@ -841,4 +1325,39 @@ enum ClientEmailType {
 enum TokenType {
   CONFIRMATION
   LIQUIDATION
+}
+
+/// Periodo de 3 meses de un contrato FIXED_3_MONTHS_RENEWABLE (1 a 4). En el sistema el contrato
+/// dura 1 año; 1 mes antes del fin de cada periodo GH entrega al empleado la carta de terminación
+/// y registra aquí la carta firmada (se avisa al área de archivo).
+model ContractPeriod {
+  id                 Int            @id @default(autoincrement())
+  id_contract        Int
+  contract           WorkerContract @relation(fields: [id_contract], references: [id], onDelete: Cascade)
+  /// Consecutivo del periodo: 1 a 4
+  number             Int
+  startDate          DateTime       @db.Date
+  endDate            DateTime       @db.Date
+  /// Día desde el que se avisa a GH (1 mes antes del fin del periodo)
+  noticeDate         DateTime       @db.Date
+  /// Cuándo se avisó a GH
+  alertedAt          DateTime?
+  /// Fecha en que el empleado firmó la carta de terminación
+  deliveredDate      DateTime?      @db.Date
+  /// Carta firmada (ruta en SharePoint)
+  documentPath       String?
+  documentName       String?
+  id_notice_user     Int?
+  noticeUser         User?          @relation("ContractPeriodNotice", fields: [id_notice_user], references: [id])
+  noticeRegisteredAt DateTime?
+  /// Cuándo se avisó al área de archivo
+  archiveNotifiedAt  DateTime?
+  /// El contrato terminó antes de este periodo: ya no se avisa
+  cancelledAt        DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  @@unique([id_contract, number])
+  @@index([noticeDate])
+  @@index([id_notice_user])
 }

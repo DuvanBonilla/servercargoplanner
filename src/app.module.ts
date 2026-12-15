@@ -43,6 +43,16 @@ import { PrismaModule } from './prisma/prisma.module';
 import { AppController } from './app.controller';
 import { ClientEmailModule } from './client-email/client-email.module';
 import { ZoneModule } from './zone/zone.module';
+import { EpsModule } from './eps/eps.module';
+import { ArlModule } from './arl/arl.module';
+import { CompanyModule } from './company/company.module';
+import { WorkerContractModule } from './worker-contract/worker-contract.module';
+import { MinimumWageModule } from './minimum-wage/minimum-wage.module';
+import { Cie10Module } from './cie10/cie10.module';
+import { NotificationModule } from './notification/notification.module';
+import { MedicalAttentionModule } from './medical-attention/medical-attention.module';
+import { AiUsageModule } from './ai-usage/ai-usage.module';
+import { AppLogModule } from './app-log/app-log.module';
 
 @Module({
   imports: [
@@ -82,6 +92,16 @@ import { ZoneModule } from './zone/zone.module';
     PermissionModule,
     ClientEmailModule,
     ZoneModule,
+    EpsModule,
+    ArlModule,
+    CompanyModule,
+    WorkerContractModule,
+    MinimumWageModule,
+    Cie10Module,
+    NotificationModule,
+    MedicalAttentionModule,
+    AiUsageModule,
+    AppLogModule,
   ],
   providers: [
     DocsAuthMiddleware,

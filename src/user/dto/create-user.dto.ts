@@ -1,4 +1,4 @@
-import { IsArray, IsEnum, IsInt, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsEmail, IsEnum, IsInt, IsNumber, IsOptional, IsString, ValidateIf } from 'class-validator';
 import { Role } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
@@ -19,6 +19,13 @@ export class CreateUserDto {
   @ApiProperty({ example: '3222###' })
   @IsString()
   phone: string;
+
+  @ApiProperty({ example: 'usuario@empresa.com', required: false, description: 'Email for system notices (medical attention, inabilities)' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() || null : value))
+  @ValidateIf((_, value) => value !== null)
+  @IsEmail({}, { message: 'email must be a valid email address' })
+  email?: string | null;
 
   @ApiProperty({ example: '******' })
   @IsString()

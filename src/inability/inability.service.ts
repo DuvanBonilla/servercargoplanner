@@ -6,12 +6,37 @@ import { ValidationService } from 'src/common/validation/validation.service';
 import { FilterInabilityDto } from './dto/filter-inability';
 import { isPermissionActive } from 'src/common/utils/permission.utils';
 import { isInabilityActive } from 'src/common/utils/inability.utils';
+import { idleWorkerStatus } from 'src/common/utils/medical-attention.utils';
+import { formatColombianISODate, toColombianDateOnly } from 'src/common/utils/dateColombia';
+import { CertificateStorageService } from './service/certificate-storage.service';
+
+/** Datos médicos y del recobro: solo salen por /inability/tracking, restringido por rol */
+const SENSITIVE_FIELDS = {
+  extractedData: true,
+  diagnosisPrincipal: true,
+  diagnosesRelated: true,
+  ibc: true,
+  documentPath: true,
+  documentName: true,
+  documentCheck: true,
+  certificateNumber: true,
+  authorizationNumber: true,
+  entityFilingNumber: true,
+  nail: true,
+  ipsName: true,
+  ipsCode: true,
+  professionalName: true,
+  observation: true,
+  approvedAmount: true,
+} as const;
+const TRACKING_ROLES = ['SUPERADMIN', 'ADMIN', 'GH', 'NOMINA'];
 
 @Injectable()
 export class InabilityService {
   constructor(
     private prisma: PrismaService,
     private validate: ValidationService,
+    private storage: CertificateStorageService,
   ) {}
 
   /**
@@ -47,7 +72,7 @@ export class InabilityService {
    * Si no hay ninguna vigente, limpia esas fechas (null) y cae a PERMISSION
    * o AVALIABLE según corresponda.
    */
-  private async syncWorkerDisableState(workerId: number) {
+  async syncWorkerDisableState(workerId: number) {
     const allInabilities = await this.prisma.inability.findMany({
       where: { id_worker: workerId },
     });
@@ -77,7 +102,8 @@ export class InabilityService {
     return this.prisma.worker.update({
       where: { id: workerId },
       data: {
-        status: hasActivePermissions ? 'PERMISSION' : 'AVALIABLE',
+        // Con gestión de atención médica abierta sigue sin poder asignarse
+        status: hasActivePermissions ? 'PERMISSION' : await idleWorkerStatus(this.prisma, workerId),
         dateDisableStart: null,
         dateDisableEnd: null,
       },
@@ -146,6 +172,31 @@ export class InabilityService {
   //   return isActive;
   // }
 
+  /**
+   * Un trabajador no puede tener dos incapacidades en las mismas fechas (días inclusivos).
+   * Una prórroga empieza el día siguiente al fin de la anterior, así que no se cruza.
+   */
+  private async overlapError(id_worker: number, startDate: Date, endDate: Date, excludeId?: number) {
+    // Columnas de solo fecha: se compara por día calendario de Colombia
+    const start = toColombianDateOnly(startDate);
+    const end = toColombianDateOnly(endDate);
+    const overlaps = await this.prisma.inability.findMany({
+      where: {
+        id_worker,
+        ...(excludeId ? { id: { not: excludeId } } : {}),
+        dateDisableStart: { lte: end },
+        dateDisableEnd: { gte: start },
+      },
+      select: { id: true, dateDisableStart: true, dateDisableEnd: true },
+      orderBy: { dateDisableStart: 'asc' },
+    });
+    if (!overlaps.length) return null;
+    const list = overlaps
+      .map((i) => `#${i.id} (${formatColombianISODate(i.dateDisableStart)} to ${formatColombianISODate(i.dateDisableEnd)})`)
+      .join(', ');
+    return { status: 409, message: `The dates overlap another inability of the worker: ${list}` };
+  }
+
   async create(createInabilityDto: CreateInabilityDto, id_site?: number, userRole: string = 'ADMIN') {
     try {
       const validation = await this.validate.validateAllIds({
@@ -164,10 +215,15 @@ export class InabilityService {
         }
       }
 
+    const data = this.normalizeDateFields(createInabilityDto);
+    if (toColombianDateOnly(data.dateDisableEnd) < toColombianDateOnly(data.dateDisableStart)) {
+      return { status: 409, message: 'dateDisableEnd cannot be before dateDisableStart' };
+    }
+    const overlap = await this.overlapError(createInabilityDto.id_worker, data.dateDisableStart, data.dateDisableEnd);
+    if (overlap) return overlap;
+
        // Crear la incapacidad
-    const response = await this.prisma.inability.create({
-      data: this.normalizeDateFields(createInabilityDto),
-    });
+    const response = await this.prisma.inability.create({ data });
 
     // Sincroniza status + dateDisableStart/dateDisableEnd del worker con la
     // incapacidad vigente AHORA (puede ser esta u otra ya existente)
@@ -190,6 +246,7 @@ export class InabilityService {
         return { status: 404, message: 'Site not found or not assigned to user' };
       }
       const response = await this.prisma.inability.findMany({
+        omit: SENSITIVE_FIELDS,
         where: {
           worker: {
             id_site,
@@ -218,6 +275,7 @@ export class InabilityService {
   async findOne(id: number, id_site?: number, userRole: string = 'ADMIN') {
     try {
       const response = await this.prisma.inability.findUnique({
+        omit: SENSITIVE_FIELDS,
         where: { id },
         include: {
           worker: {
@@ -252,6 +310,7 @@ export class InabilityService {
     try {
       // Ambos usan el siteId del request
       const response = await this.prisma.inability.findMany({
+        omit: SENSITIVE_FIELDS,
         where: {
           worker: {
             dni: dni,
@@ -325,6 +384,7 @@ export class InabilityService {
         }
       }
       const response = await this.prisma.inability.findMany({
+        omit: SENSITIVE_FIELDS,
         where,
         include: {
           worker: {
@@ -355,11 +415,21 @@ export class InabilityService {
         return validation;
       }
       
+      // Las registradas con certificado tienen pagos calculados: se editan por /details, que los recalcula
+      if (validation['origin']) {
+        return { status: 409, message: `Inability ${id} has a certificate registered: edit it with PATCH /inability/${id}/details` };
+      }
+
       const workerId = validation['id_worker'];
-      const response = await this.prisma.inability.update({
-        where: { id },
-        data: this.normalizeDateFields(updateInabilityDto),
-      });
+      const data = this.normalizeDateFields(updateInabilityDto);
+      if (data.dateDisableStart || data.dateDisableEnd) {
+        const start = data.dateDisableStart ?? new Date(validation['dateDisableStart']);
+        const end = data.dateDisableEnd ?? new Date(validation['dateDisableEnd']);
+        if (toColombianDateOnly(end) < toColombianDateOnly(start)) return { status: 409, message: 'dateDisableEnd cannot be before dateDisableStart' };
+        const overlap = await this.overlapError(workerId, start, end, id);
+        if (overlap) return overlap;
+      }
+      const response = await this.prisma.inability.update({ where: { id }, data });
 
       // Sincroniza status + dateDisableStart/dateDisableEnd del worker con la
       // incapacidad vigente AHORA (puede ser esta u otra ya existente). Si
@@ -384,10 +454,32 @@ export class InabilityService {
         return validation;
       }
       
+      if (validation['origin'] && !TRACKING_ROLES.includes(userRole)) {
+        return { status: 409, message: `Inability ${id} has a certificate registered: only SUPERADMIN, ADMIN and GH can delete it` };
+      }
+      const blockers = await this.prisma.inability.findUnique({
+        where: { id },
+        select: {
+          documentPath: true,
+          recoveryStatus: true,
+          _count: { select: { extensions: true, followUps: { where: { type: { not: 'DATA_CHANGE' } } } } },
+        },
+      });
+      if (blockers?.recoveryStatus === 'PAID') {
+        return { status: 409, message: `Inability ${id} is paid and cannot be deleted` };
+      }
+      if (blockers?._count.extensions) {
+        return { status: 409, message: `Inability ${id} has extensions registered after it: delete them first` };
+      }
+      if (blockers?._count.followUps) {
+        return { status: 409, message: `Inability ${id} has recovery follow-ups and cannot be deleted` };
+      }
+
       const workerId = validation['id_worker'];
       const response = await this.prisma.inability.delete({
         where: { id },
       });
+      if (blockers?.documentPath) await this.storage.remove(blockers.documentPath);
 
       // Sincroniza status + dateDisableStart/dateDisableEnd del worker: si
       // queda otra incapacidad vigente se toman sus fechas, si no, se

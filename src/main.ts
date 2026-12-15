@@ -8,6 +8,7 @@ import * as cookieParser from 'cookie-parser';
 import { AuthService } from './auth/auth.service';
 import { DocsAuthMiddleware } from './common/middleware/docs-auth.middleware';
 import { PrismaService } from './prisma/prisma.service';
+import { startExtractor } from './common/extractor/extractor-launcher';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -129,5 +130,8 @@ const config = new DocumentBuilder()
   });
 
   await app.listen(process.env.PORT ?? 3001, '0.0.0.0');
+
+  // 📄 Lector de certificados de incapacidad (extractor/, FastAPI); no bloquea el arranque
+  void startExtractor();
 }
 bootstrap();

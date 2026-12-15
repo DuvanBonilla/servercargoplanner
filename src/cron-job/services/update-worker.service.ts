@@ -1,12 +1,36 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { StatusOperation } from '@prisma/client';
+import { getColombianToday } from 'src/common/utils/dateColombia';
 
 @Injectable()
 export class UpdateWorkerService {
   private readonly logger = new Logger(UpdateWorkerService.name);
 
   constructor(private prisma: PrismaService) {}
+
+  /**
+   * Trabajadores registrados antes de la fecha de inicio de su contrato (quedaron
+   * UNAVALIABLE) cuyo contrato ya empezó: quedan disponibles.
+   * (La lista de trabajadores también lo corrige al consultarse.)
+   */
+  async activateWorkersStartingWork(): Promise<number> {
+    const today = getColombianToday();
+    const { count } = await this.prisma.worker.updateMany({
+      where: {
+        status: 'UNAVALIABLE',
+        contracts: {
+          some: {
+            startDate: { lte: today },
+            OR: [{ endDate: null }, { endDate: { gte: today } }],
+          },
+        },
+      },
+      data: { status: 'AVALIABLE' },
+    });
+    if (count > 0) this.logger.log(`${count} trabajadores iniciaron labores y quedaron disponibles`);
+    return count;
+  }
 
   // async updateDisabledWorkers() {
   //   try {

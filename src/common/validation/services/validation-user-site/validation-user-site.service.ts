@@ -77,8 +77,9 @@ export class ValidationUserSiteService {
         return true;
       }
 
-      // Para supervisores ó programadores, verificar que la subsede esté entre las asignadas
-      if (user?.role === 'SUPERVISOR' || user?.role === 'PROGRAMMER' || user?.role === 'RECEPTION') {
+      // Para supervisores ó programadores, verificar que la subsede esté entre las asignadas.
+      // Recepción y Nómina pueden elegir cualquier subsede de su sede (o todas).
+      if (user?.role === 'SUPERVISOR' || user?.role === 'PROGRAMMER') {
         const membership = await this.prisma.userSubSite.findUnique({
           where: { id_user_id_subsite: { id_user: userId, id_subsite: subsiteId } },
         });
