@@ -1,7 +1,7 @@
 import { ApiHideProperty, ApiProperty } from '@nestjs/swagger';
 import { StatusActivation, YES_NO } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsEnum, IsNumber, IsOptional, IsString } from 'class-validator';
+import { IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class CreateTariffDto {
   @ApiHideProperty()
@@ -75,6 +75,30 @@ export class CreateTariffDto {
   @Type(() => Number)
   @IsOptional()
   agreed_hours!: number;
+
+  @ApiProperty({
+    example: 'YES',
+    required: false,
+    description:
+      'Holiday surcharge applies. NO forces FOD, FON, FED, FEN and FAC_FOD, FAC_FON, FAC_FED, FAC_FEN to 1. Defaults to YES.',
+  })
+  @IsEnum(YES_NO, {
+    message: `holiday must be one of: ${Object.values(YES_NO).join(', ')}`,
+  })
+  @IsOptional()
+  holiday?: YES_NO;
+
+  @ApiProperty({
+    example: '0.9',
+    required: false,
+    description:
+      'Holiday surcharge added to each ordinary factor (e.g. FOD = OD + 0.9). Informational; the holiday factors are stored as sent.',
+  })
+  @IsNumber()
+  @Min(0)
+  @Type(() => Number)
+  @IsOptional()
+  holiday_surcharge?: number;
 
   @ApiProperty({ example: '1.00' })
   @IsNumber()

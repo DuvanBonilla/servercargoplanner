@@ -70,6 +70,18 @@ export class UpdateBillDto {
   @IsOptional()
   amount!: number;
 
+  @ApiProperty({
+    example: 0,
+    description:
+      'Billing quantity for alternative paid service tariffs (optional). When omitted, the stored billing quantity (or amount) is used.',
+    required: false,
+  })
+  @IsNumber()
+  @Min(0)
+  @Type(() => Number)
+  @IsOptional()
+  amount_bill?: number;
+
   @ApiProperty({ example: 'ad789802-eb77-4593-8a21-8f23a9883e17' })
   @IsNumber()
   @Min(0)

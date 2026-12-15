@@ -133,3 +133,32 @@ export const formatColombianISODate = (
 
   return `${year}-${month}-${day}`;
 };
+
+/** Milisegundos de un día */
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Día calendario de HOY en Colombia, como fecha de solo día (medianoche UTC).
+ * Usa el offset fijo de Bogotá: después de las 7 p. m. de Colombia el día UTC
+ * ya es el siguiente y no se puede leer directamente con getters UTC.
+ */
+export const getColombianToday = (): Date => {
+  const bogotaShifted = new Date(getColombianDateTime().getTime() - COLOMBIA_OFFSET_MS);
+  return new Date(
+    Date.UTC(
+      bogotaShifted.getUTCFullYear(),
+      bogotaShifted.getUTCMonth(),
+      bogotaShifted.getUTCDate(),
+    ),
+  );
+};
+
+/**
+ * Instante (UTC) en que empieza en Colombia el día calendario indicado
+ * ('YYYY-MM-DD' o una fecha de solo día @db.Date).
+ */
+export const getColombianStartOfCalendarDay = (date: Date | string): Date =>
+  new Date(
+    new Date(`${formatColombianISODate(date)}T00:00:00.000Z`).getTime() +
+      COLOMBIA_OFFSET_MS,
+  );
