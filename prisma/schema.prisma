@@ -39,9 +39,31 @@ model User {
   Configuration     Configuration[]
   Bill              Bill[]
   zones             Zone[]
+  assignedSubSites  UserSubSite[]
+  assignedAreas     UserJobArea[]
 
   @@index([id_site])
   @@index([id_subsite])
+}
+
+model UserSubSite {
+  id_user    Int
+  id_subsite Int
+  user       User    @relation(fields: [id_user], references: [id], onDelete: Cascade)
+  subSite    SubSite @relation(fields: [id_subsite], references: [id], onDelete: Cascade)
+
+  @@id([id_user, id_subsite])
+  @@index([id_subsite])
+}
+
+model UserJobArea {
+  id_user Int
+  id_area Int
+  user    User    @relation(fields: [id_user], references: [id], onDelete: Cascade)
+  area    JobArea @relation(fields: [id_area], references: [id], onDelete: Cascade)
+
+  @@id([id_user, id_area])
+  @@index([id_area])
 }
 
 model JobArea {
@@ -56,6 +78,7 @@ model JobArea {
   id_site    Int              @default(1)
   id_subsite Int?
   subSite    SubSite?         @relation(fields: [id_subsite], references: [id])
+  assignedUsers UserJobArea[]
 
   @@index([id_user])
   @@index([id_site])
@@ -300,9 +323,6 @@ model WorkerFeeding {
   id           Int           @id @default(autoincrement())
   id_worker    Int?
   id_operation Int
-  // Código de OperationGroup (siempre numérico) al que se adhiere la
-  // alimentación cuando NO pertenece a un trabajador específico
-  // (ver FeedingService.feedingAddedToService).
   code_group   Int?
   dateFeeding  DateTime      @db.Date
   type         FeedingStatus
@@ -412,6 +432,7 @@ model SubSite {
   CostCenter        CostCenter[]
   SubTask           SubTask[]
   Zone              Zone[]
+  assignedUsers     UserSubSite[]
 
   @@index([id_site])
 }

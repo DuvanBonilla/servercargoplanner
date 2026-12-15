@@ -7,7 +7,7 @@ import { WorkerGroupAnalysisService } from './services/worker-group-analysis.ser
 import { PayrollCalculationService } from './services/payroll-calculation.service';
 import { HoursCalculationService } from './services/hours-calculation.service';
 import { ConfigurationService } from 'src/configuration/configuration.service';
-import { getWeekNumber, hasSundayInRange, getDayName, toLocalDate, } from 'src/common/utils/dateType';
+import { getWeekNumber, hasSundayInRange, getDayName, toLocalDate, getNonSundayHoursInRange } from 'src/common/utils/dateType';
 import { BaseCalculationService } from './services/base-calculation.service';
 import { Decimal } from '@prisma/client/runtime/library';
 import { group } from 'console';
@@ -1045,14 +1045,35 @@ export class BillService {
       //   });
       // }
 
+      // ✅ DOMINGO PARCIAL: si el grupo cruza un domingo (ej. sábado 18:30 →
+      // domingo 00:30), el compensatorio se calcula solo sobre las horas que
+      // NO caen en domingo. Si todo el rango es domingo (o faltan las horas),
+      // no aplica.
+      let compensableDuration = groupDuration;
+      let partialSundayInfo = '';
       if (hasSundayReal) {
-        return {
-          hours: 0,
-          amount: 0,
-          percentage: 0,
-          includeInTotal: false,
-          info: 'No se calcula compensatorio porque hay domingo en el rango',
-        };
+        const nonSundayHours =
+          startDate && endDate
+            ? getNonSundayHoursInRange(
+                startDate,
+                operationWorker.timeStart,
+                endDate,
+                operationWorker.timeEnd,
+              )
+            : null;
+
+        if (!nonSundayHours || nonSundayHours <= 0) {
+          return {
+            hours: 0,
+            amount: 0,
+            percentage: 0,
+            includeInTotal: false,
+            info: 'No se calcula compensatorio porque hay domingo en el rango',
+          };
+        }
+
+        compensableDuration = Math.min(groupDuration, nonSundayHours);
+        partialSundayInfo = ` — solo ${Number(compensableDuration.toFixed(2))}h fuera de domingo (el tramo en domingo no genera compensatorio)`;
       }
 
       // ✅ SIN HORAS ORDINARIAS NO HAY COMPENSATORIO: si el grupo solo
@@ -1085,13 +1106,11 @@ export class BillService {
       const compensatoryFlag = billDB.billDetails?.[0]?.operationWorker?.tariff?.compensatory ?? 'NO';
 
       // ✅ USAR CONFIGURACIONES PASADAS COMO PARÁMETRO (optimización)
+      // Las horas compensables nunca son de domingo, así que siempre se usa
+      // HORAS_SEMANALES (también en el caso de domingo parcial).
       let weekHours = weekHoursConfig; // valor por defecto
-      if (startDate && endDate) {
-        if (hasSundayReal && sundayHoursConfig?.value) {
-          weekHours = parseInt(sundayHoursConfig.value, 10);
-        } else if (!hasSundayReal && weekHoursConfig?.value) {
-          weekHours = parseInt(weekHoursConfig.value, 10);
-        }
+      if (weekHoursConfig?.value) {
+        weekHours = parseInt(weekHoursConfig.value, 10);
       }
 
       // ✅ CÁLCULO CORRECTO DEL COMPENSATORIO
@@ -1109,7 +1128,7 @@ export class BillService {
       // console.log('===========================================');
 
       // ✅ USAR DURACIÓN REAL DEL GRUPO, LIMITADA AL MÁXIMO DIARIO
-      const effectiveHours = Math.min(groupDuration, dayHours);
+      const effectiveHours = Math.min(compensableDuration, dayHours);
       const compensatoryHours = effectiveHours * compensatoryPerHour;
 
       // console.log('📊 [Cálculo Compensatorio Detallado]:', {
@@ -1139,9 +1158,9 @@ export class BillService {
           : 0,
         includeInTotal: includeInTotal,
         compensatoryFlag: compensatoryFlag,
-        info: includeInTotal
+        info: (includeInTotal
           ? 'Compensatorio incluido en total de facturación (tarifa compensatory: YES)'
-          : 'Compensatorio mostrado pero NO incluido en total facturación (tarifa compensatory: NO)',
+          : 'Compensatorio mostrado pero NO incluido en total facturación (tarifa compensatory: NO)') + partialSundayInfo,
       };
     } catch (error) {
       console.error('Error en calculateCompensatoryForBill:', error);
@@ -2190,20 +2209,17 @@ export class BillService {
       timeStart_group: operationWorker?.timeStart ?? null,
       dateEnd_group: operationWorker?.dateEnd ?? null,
       timeEnd_group: operationWorker?.timeEnd ?? null,
+<<<<<<< HEAD
       // Horas VIVAS de la Bill (igual que antes de los snapshots): se recalculan con
       // cada edición; las horas trabajadas en BillTariffSnapshot (worked_*) se
       // mantienen sincronizadas en cada recálculo solo para consulta/PowerBI.
+=======
+      // FACTURACIÓN = columnas FAC_*, NÓMINA = columnas sin prefijo (igual que
+      // updateBillFields). Antes estaban invertidas: al guardar fechas del grupo
+      // desde el reporte, el front pintaba la respuesta y la nómina aparecía en
+      // facturación (y se persistía invertida al volver a guardar).
+>>>>>>> changes_bill
       billHoursDistribution: {
-        HOD: billDB.HOD,
-        HON: billDB.HON,
-        HED: billDB.HED,
-        HEN: billDB.HEN,
-        HFOD: billDB.HFOD,
-        HFON: billDB.HFON,
-        HFED: billDB.HFED,
-        HFEN: billDB.HFEN,
-      },
-      paysheetHoursDistribution: {
         HOD: billDB.FAC_HOD,
         HON: billDB.FAC_HON,
         HED: billDB.FAC_HED,
@@ -2212,6 +2228,16 @@ export class BillService {
         HFON: billDB.FAC_HFON,
         HFED: billDB.FAC_HFED,
         HFEN: billDB.FAC_HFEN,
+      },
+      paysheetHoursDistribution: {
+        HOD: billDB.HOD,
+        HON: billDB.HON,
+        HED: billDB.HED,
+        HEN: billDB.HEN,
+        HFOD: billDB.HFOD,
+        HFON: billDB.HFON,
+        HFED: billDB.HFED,
+        HFEN: billDB.HFEN,
       },
       pays: billDB.billDetails.map((detail) => ({
         id_worker: detail.operationWorker.worker.id,
@@ -2306,6 +2332,33 @@ export class BillService {
       ...updateBillDto,
       id: groupId // Usar el groupId determinado arriba
     };
+
+    // ✅ CAMBIO SOLO DE FECHAS/HORAS DEL GRUPO: los recargos (Nómina y
+    // Facturación) NO se tocan. Se recalculan totales con las distribuciones
+    // que ya están guardadas en BD, ignorando las que mande el front (que
+    // pueden venir vacías o desactualizadas y dejaban Facturación en 0).
+    if (shouldUpdateGroupDates) {
+      completeUpdateBillDto.billHoursDistribution = {
+        HOD: Number(billDb.FAC_HOD) || 0,
+        HON: Number(billDb.FAC_HON) || 0,
+        HED: Number(billDb.FAC_HED) || 0,
+        HEN: Number(billDb.FAC_HEN) || 0,
+        HFOD: Number(billDb.FAC_HFOD) || 0,
+        HFON: Number(billDb.FAC_HFON) || 0,
+        HFED: Number(billDb.FAC_HFED) || 0,
+        HFEN: Number(billDb.FAC_HFEN) || 0,
+      };
+      completeUpdateBillDto.paysheetHoursDistribution = {
+        HOD: Number(billDb.HOD) || 0,
+        HON: Number(billDb.HON) || 0,
+        HED: Number(billDb.HED) || 0,
+        HEN: Number(billDb.HEN) || 0,
+        HFOD: Number(billDb.HFOD) || 0,
+        HFON: Number(billDb.HFON) || 0,
+        HFED: Number(billDb.HFED) || 0,
+        HFEN: Number(billDb.HFEN) || 0,
+      };
+    }
 
     this.validateUpdateGroups([completeUpdateBillDto]);
 
@@ -4524,6 +4577,10 @@ export class BillService {
           }
         });
 
+        // Buscar por código de grupo (columna "Grupo")
+        const groupCondition = await this.buildGroupCodeCondition(search);
+        if (groupCondition) searchConditions.push(groupCondition);
+
         // Combinar condiciones de búsqueda con OR
         if (Object.keys(whereClause).length > 0) {
           // Si ya hay otros filtros, agregar la búsqueda como condición adicional
@@ -4927,6 +4984,10 @@ export class BillService {
         }
       );
 
+      // Buscar por código de grupo (columna "Grupo")
+      const groupCondition = await this.buildGroupCodeCondition(searchTerm);
+      if (groupCondition) searchConditions.push(groupCondition);
+
       baseWhere.OR = searchConditions;
     }
 
@@ -5075,7 +5136,7 @@ export class BillService {
 
 
 
-    const where = this.buildWhere(filters);
+    const where = await this.buildWhere(filters);
     // console.log('📌 WHERE FINAL:', JSON.stringify(where, null, 2));
     const bills = await this.prisma.bill.findMany({
       where,
@@ -5185,6 +5246,7 @@ export class BillService {
                     code: true,
                     paysheet_tariff: true,
                     facturation_tariff: true,
+                    alternative_paid_service: true,
 
                     // 🔥 SOLO LOS CAMPOS QUE USAS
                     OD: true,
@@ -5247,8 +5309,24 @@ export class BillService {
     });
 
     // ✅ CREAR MAPS UNA SOLA VEZ
+    // Alimentación de trabajador SIN código de grupo (registros antiguos en
+    // los que el trabajador estaba en varios grupos): se cuenta por operación
+    // + trabajador, como siempre.
     const feedingsByWorkerMap = new Map<string, number>();
-    // Alimentaciones adheridas al grupo (sin worker propio, ver
+    // Alimentación de trabajador CON código de grupo (code_group = grupo en
+    // que se le dio): se cuenta solo en ese grupo, por operación + trabajador
+    // + código, para no repetirla en los demás grupos del trabajador.
+    const feedingsByWorkerGroupMap = new Map<string, number>();
+    const workerFeedingCount = (opId: number, workerId?: number, groupCode?: number | '') => {
+      if (!workerId) return 0;
+      const legacy = feedingsByWorkerMap.get(`${opId}-${workerId}`) || 0;
+      const inGroup =
+        typeof groupCode === 'number'
+          ? feedingsByWorkerGroupMap.get(`${opId}-${workerId}-${groupCode}`) || 0
+          : 0;
+      return legacy + inGroup;
+    };
+    // Alimentaciones EXTRA adheridas al grupo (sin trabajador, ver
     // FeedingService.feedingAddedToService), contadas por operación + código
     // de grupo (OperationGroup.code) para no mezclarlas entre grupos de una
     // misma operación.
@@ -5258,12 +5336,17 @@ export class BillService {
       const opId = f.id_operation;
       const workerId = f.id_worker;
 
-      if (f.code_group != null) {
-        // alimentación de grupo
+      if (workerId == null) {
+        // alimentación extra del grupo (sin trabajador)
+        if (f.code_group == null) return;
         const groupKey = `${opId}-${f.code_group}`;
         feedingsByGroupMap.set(groupKey, (feedingsByGroupMap.get(groupKey) || 0) + 1);
+      } else if (f.code_group != null) {
+        // por worker, en el grupo donde se le dio
+        const key = `${opId}-${workerId}-${f.code_group}`;
+        feedingsByWorkerGroupMap.set(key, (feedingsByWorkerGroupMap.get(key) || 0) + 1);
       } else {
-        // por worker
+        // por worker (registro sin código de grupo)
         const key = `${opId}-${workerId}`;
         feedingsByWorkerMap.set(key, (feedingsByWorkerMap.get(key) || 0) + 1);
       }
@@ -5342,7 +5425,9 @@ export class BillService {
       // let  numberOfHours = safeNumber(bill.number_of_hours);
 
       let cantidad = 0;
-      if (unitName.includes('HORA')) {
+      if (tariff?.alternative_paid_service === 'YES') {
+        cantidad = safeNumber(bill.amount);
+      } else if (unitName.includes('HORA')) {
         cantidad = safeNumber(bill.number_of_hours) * quantityWorkers;
       } else if (unitName.includes('JORNAL')) {
         cantidad = totalPago;
@@ -5412,14 +5497,13 @@ export class BillService {
       // alimentación adherida a ESTE grupo (code_group), sin mezclar con la
       // de otros grupos de la misma operación.
       const individualFeedingCount = (bill.billDetails || []).reduce(
-        (sum, detail) => {
-          const workerId = detail.operationWorker?.worker?.id;
-          if (!workerId) return sum;
-          return (
-            sum +
-            (feedingsByWorkerMap.get(`${bill.id_operation}-${workerId}`) || 0)
-          );
-        },
+        (sum, detail) =>
+          sum +
+          workerFeedingCount(
+            bill.id_operation,
+            detail.operationWorker?.worker?.id,
+            this.resolveGroupCode(bill.operation, detail.operationWorker?.id_group),
+          ),
         0,
       );
       const groupFeedingCount =
@@ -5521,7 +5605,11 @@ export class BillService {
 
         const comp = await this.calculateCompensatoryForBill(bill, sundayHoursConfig, weekHoursConfig);
 
-        const feedingCount = feedingsByWorkerMap.get(`${bill.id_operation}-${detail.operationWorker?.worker?.id}`) || 0;
+        const feedingCount = workerFeedingCount(
+          bill.id_operation,
+          detail.operationWorker?.worker?.id,
+          this.resolveGroupCode(bill.operation, detail.operationWorker?.id_group),
+        );
         const grupoCode = this.resolveGroupCode(bill.operation, detail.operationWorker?.id_group);
 
         const rowRTD = worksheetRTD.addRow([
@@ -5591,6 +5679,37 @@ export class BillService {
 
   // Código legible del grupo (ej. 1437901) a partir del id_group (uuid), buscando en operation.operationGroups
   // Se devuelve como number para que la columna "Grupo" se descargue en Excel con formato Número
+  /**
+   * Condición de búsqueda por código de grupo (columna "Grupo", ej. 2773901).
+   * El código vive en OperationGroup, así que se resuelve primero a pares
+   * (operación, grupo) para traer solo la factura de ese grupo y no las de
+   * los demás grupos de la misma operación. Solo códigos numéricos exactos.
+   */
+  private async buildGroupCodeCondition(search: string): Promise<any | null> {
+    const code = String(search).trim();
+    if (!/^\d+$/.test(code)) return null;
+
+    const groups = await this.prisma.operationGroup.findMany({
+      where: { code },
+      select: { id_operation: true, id_group: true },
+    });
+    if (groups.length === 0) return null;
+
+    return {
+      OR: groups.map((g) => ({
+        id_operation: g.id_operation,
+        OR: [
+          { id_group: g.id_group },
+          {
+            billDetails: {
+              some: { operationWorker: { id_group: g.id_group } },
+            },
+          },
+        ],
+      })),
+    };
+  }
+
   private resolveGroupCode(operation: any, id_group?: string | null): number | '' {
     if (!id_group) return '';
     const match = (operation?.operationGroups || []).find((g: any) => g.id_group === id_group);
@@ -5929,7 +6048,7 @@ export class BillService {
     });
   }
 
-  private buildWhere(filters: any) {
+  private async buildWhere(filters: any) {
     const {
       search,
       jobAreaIds = [],
@@ -6104,6 +6223,10 @@ export class BillService {
           },
         },
       });
+
+      // búsqueda por código de grupo (columna "Grupo")
+      const groupCondition = await this.buildGroupCodeCondition(searchValue);
+      if (groupCondition) searchConditions.push(groupCondition);
 
       whereClause.OR = searchConditions;
     }
