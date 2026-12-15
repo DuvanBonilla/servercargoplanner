@@ -48,6 +48,7 @@ import { ArlModule } from './arl/arl.module';
 import { CompanyModule } from './company/company.module';
 import { WorkerContractModule } from './worker-contract/worker-contract.module';
 import { MinimumWageModule } from './minimum-wage/minimum-wage.module';
+import { TransportAllowanceModule } from './transport-allowance/transport-allowance.module';
 import { Cie10Module } from './cie10/cie10.module';
 import { NotificationModule } from './notification/notification.module';
 import { MedicalAttentionModule } from './medical-attention/medical-attention.module';
@@ -97,6 +98,7 @@ import { AppLogModule } from './app-log/app-log.module';
     CompanyModule,
     WorkerContractModule,
     MinimumWageModule,
+    TransportAllowanceModule,
     Cie10Module,
     NotificationModule,
     MedicalAttentionModule,

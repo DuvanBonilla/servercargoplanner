@@ -11,12 +11,15 @@ import { HoursCalculationService } from './services/hours-calculation.service';
 import { BaseCalculationService } from './services/base-calculation.service';
 import { BillTariffSnapshotService } from './services/bill-tariff-snapshot.service';
 import { BillDetailSnapshotService } from './services/bill-detail-snapshot.service';
+import { TransportAllowanceCalculationService } from './services/transport-allowance-calculation.service';
+import { TransportAllowanceModule } from 'src/transport-allowance/transport-allowance.module';
 
 @Module({
   imports: [
     AuthModule,
      forwardRef(() => OperationModule),
       ConfigurationModule,
+      TransportAllowanceModule,
     ],
   controllers: [BillController],
   providers: [
@@ -27,6 +30,7 @@ import { BillDetailSnapshotService } from './services/bill-detail-snapshot.servi
     BaseCalculationService,
     BillTariffSnapshotService,
     BillDetailSnapshotService
+    TransportAllowanceCalculationService,
   ],
   exports:[BillService],
 })

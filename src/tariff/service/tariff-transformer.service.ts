@@ -45,6 +45,7 @@ export interface ITransformTariff {
   alternative_paid_service: string;
   group_tariff: string;
   settle_payment: string;
+  transport_allowance?: string;
   agreed_hours: string;
   OD: string; // Ordinaria Diurna
   ON: string; // Ordinaria Nocturna
@@ -132,6 +133,7 @@ export class TariffTransformerService {
       alternative_paid_service: tariff.alternative_paid_service,
       group_tariff: tariff.group_tariff,
       settle_payment: tariff.settle_payment,
+      transport_allowance: tariff.transport_allowance,
       agreed_hours: parseFloat(tariff.agreed_hours),
    
       // Horas

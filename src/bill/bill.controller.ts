@@ -303,8 +303,24 @@ Obtiene la información detallada de un Bill específico (factura) incluyendo:
     return bill;
   }
 
+  @Get(':id/transport-allowance')
+  @ApiOperation({
+    summary: 'Get the transport allowance of each worker in a bill',
+    description:
+      'Transport allowance is paid once per worker per day. The daily value (monthly transport allowance of the service year / 30, see /transport-allowance) is split evenly across the services (tariff transport_allowance = YES) the worker did that day. Returns the share this service assumes for each worker and the bill total.',
+  })
+  @ApiResponse({ status: 200, description: 'Transport allowance per worker of the bill' })
+  @ApiResponse({ status: 404, description: 'Bill not found' })
+  async getTransportAllowance(@Param('id', ParseIntPipe) id: number) {
+    const response = await this.billService.getTransportAllowance(id);
+    if (!response) {
+      throw new NotFoundException(`Bill with ID ${id} not found`);
+    }
+    return response;
+  }
+
   @Patch(':id')
-  @ApiOperation({ 
+  @ApiOperation({
     summary: 'Actualizar un Bill',
     description: `
 Actualiza la información de un Bill específico (factura) de un grupo.

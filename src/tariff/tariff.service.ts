@@ -3,6 +3,7 @@ import { CreateTariffDto } from './dto/create-tariff.dto';
 import { UpdateTariffDto } from './dto/update-tariff.dto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ValidationService } from 'src/common/validation/validation.service';
+import { YES_NO } from '@prisma/client';
 
 /** Unit of measure whose tariffs ask for agreed hours (same rule as the web tariff form) */
 const AGREED_HOURS_UNIT = 'JORNAL';
@@ -20,6 +21,8 @@ const HOLIDAY_FACTOR_FIELDS = [
   'FAC_FEN',
 ] as const;
 const NO_HOLIDAY_FACTOR = 1;
+/** Site whose tariffs get transport allowance = YES by default */
+const TRANSPORT_ALLOWANCE_DEFAULT_SITE = 'SANTA MARTA';
 
 @Injectable()
 export class TariffService {
@@ -37,6 +40,16 @@ export class TariffService {
     for (const field of HOLIDAY_FACTOR_FIELDS) {
       data[field] = NO_HOLIDAY_FACTOR;
     }
+  }
+
+  /** Default transport allowance for a new tariff: YES when its cost center belongs to the Santa Marta site */
+  private async defaultTransportAllowance(id_costCenter: number): Promise<YES_NO> {
+    const costCenter = await this.prisma.costCenter.findUnique({
+      where: { id: id_costCenter },
+      select: { subSite: { select: { site: { select: { name: true } } } } },
+    });
+    const siteName = costCenter?.subSite?.site?.name?.trim().toUpperCase();
+    return siteName === TRANSPORT_ALLOWANCE_DEFAULT_SITE ? YES_NO.YES : YES_NO.NO;
   }
 
   async create(createTariffDto: CreateTariffDto) {
@@ -63,6 +76,12 @@ export class TariffService {
       // Holiday = NO: festive factors stay at 1. YES keeps the values as sent.
       if (createTariffDto.holiday === 'NO') {
         this.applyNoHolidayFactors(createTariffDto);
+      }
+      // Transport allowance: when not sent, YES for Santa Marta site tariffs, NO otherwise
+      if (!createTariffDto.transport_allowance) {
+        createTariffDto.transport_allowance = await this.defaultTransportAllowance(
+          createTariffDto.id_costCenter,
+        );
       }
       const response = await this.prisma.tariff.create({
         data: {
@@ -228,6 +247,7 @@ export class TariffService {
       const allowedFields = [
         'holiday',
         'holiday_surcharge',
+        'transport_allowance',
         'code',
         'id_subtask',
         'id_costCenter',
