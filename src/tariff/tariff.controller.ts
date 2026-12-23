@@ -6,6 +6,7 @@ import {
   Patch,
   Param,
   Delete,
+  Query,
   UseGuards,
   UseInterceptors,
   ConflictException,
@@ -16,7 +17,7 @@ import { TariffService } from './tariff.service';
 import { CreateTariffDto } from './dto/create-tariff.dto';
 import { UpdateTariffDto } from './dto/update-tariff.dto';
 import { CurrentUser } from 'src/auth/decorators/current-user.decorator';
-import { ApiBearerAuth } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { Role } from '@prisma/client';
 import { JwtAuthGuard } from 'src/auth/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/auth/guards/roles.guard';
@@ -61,6 +62,57 @@ async findAll(
   return response;
 }
   
+  @Get(':id/effective')
+  @ApiOperation({
+    summary: 'Tariff values that apply to a service starting on a given date',
+  })
+  @ApiQuery({ name: 'date', example: '2026-12-31', description: 'Service start date (YYYY-MM-DD)' })
+  async findEffective(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('date') date: string,
+    @CurrentUser('siteId') siteId: number,
+  ) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? '')) {
+      throw new BadRequestException('date must be YYYY-MM-DD');
+    }
+    const response = await this.tariffService.findEffective(id, date, siteId);
+    if (response['status'] === 404) {
+      throw new NotFoundException(response['message']);
+    }
+    return response;
+  }
+
+  @Get(':id/rates')
+  @ApiOperation({ summary: 'Payroll and billing rates with their validity date ranges' })
+  async findRates(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser('siteId') siteId: number,
+  ) {
+    const response = await this.tariffService.findRates(id, siteId);
+    if (response['status'] === 404) {
+      throw new NotFoundException(response['message']);
+    }
+    return response;
+  }
+
+  @Delete(':id/rates/:idRate')
+  @ApiOperation({ summary: 'Delete a rate range that has not started yet' })
+  async removeRate(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('idRate', ParseIntPipe) idRate: number,
+    @CurrentUser('siteId') siteId: number,
+    @CurrentUser('userId') userId: number,
+  ) {
+    const response = await this.tariffService.removeRate(id, idRate, siteId, userId);
+    if (response['status'] === 404) {
+      throw new NotFoundException(response['message']);
+    }
+    if (response['status'] === 400) {
+      throw new BadRequestException(response['message']);
+    }
+    return response;
+  }
+
   @Get(':id')
   async findOne(
     @Param('id', ParseIntPipe) id: number,
@@ -77,14 +129,19 @@ async findAll(
     @Param('id', ParseIntPipe) id: number,
     @Body() updateTariffDto: UpdateTariffDto,
     @CurrentUser('siteId') siteId: number,
+    @CurrentUser('userId') userId: number,
   ) {
     const response = await this.tariffService.update(
       id,
       updateTariffDto,
-      siteId
+      siteId,
+      userId,
     );
     if (response['status'] === 404) {
       throw new NotFoundException(response['message']);
+    }
+    if (response['status'] === 400) {
+      throw new BadRequestException(response['message']);
     }
     return response;
   }

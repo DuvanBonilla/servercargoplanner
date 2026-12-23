@@ -1,7 +1,17 @@
-import { ApiHideProperty, ApiProperty } from '@nestjs/swagger';
+import { ApiHideProperty, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { StatusActivation, YES_NO } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsEnum, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import {
+  IsDateString,
+  IsEnum,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Matches,
+  Min,
+} from 'class-validator';
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 export class CreateTariffDto {
   @ApiHideProperty()
@@ -210,4 +220,40 @@ export class CreateTariffDto {
     message: `status debe ser uno de los siguientes valores: ${Object.values(StatusActivation).join(', ')}`,
   })
   status!: StatusActivation;
+
+  @ApiPropertyOptional({
+    example: '2027-02-01',
+    description: 'Start date (YYYY-MM-DD) of the payroll rate and payroll surcharges. Defaults to today.',
+  })
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: 'paysheetStartDate must be YYYY-MM-DD' })
+  @IsDateString({ strict: true })
+  paysheetStartDate?: string;
+
+  @ApiPropertyOptional({
+    example: '2027-12-31',
+    description: 'End date (YYYY-MM-DD) of the payroll rate. Defaults to December 31 of the start year. An expired rate keeps applying until another one replaces it.',
+  })
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: 'paysheetEndDate must be YYYY-MM-DD' })
+  @IsDateString({ strict: true })
+  paysheetEndDate?: string;
+
+  @ApiPropertyOptional({
+    example: '2027-03-01',
+    description: 'Start date (YYYY-MM-DD) of the billing rate and billing surcharges. Defaults to today.',
+  })
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: 'facturationStartDate must be YYYY-MM-DD' })
+  @IsDateString({ strict: true })
+  facturationStartDate?: string;
+
+  @ApiPropertyOptional({
+    example: '2027-12-31',
+    description: 'End date (YYYY-MM-DD) of the billing rate. Defaults to December 31 of the start year.',
+  })
+  @IsOptional()
+  @Matches(DATE_ONLY, { message: 'facturationEndDate must be YYYY-MM-DD' })
+  @IsDateString({ strict: true })
+  facturationEndDate?: string;
 }

@@ -3,6 +3,7 @@ import { CreateSubtaskDto } from './dto/create-subtask.dto';
 import { UpdateSubtaskDto } from './dto/update-subtask.dto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ValidationService } from 'src/common/validation/validation.service';
+import { recordTariffVersion } from 'src/tariff-history/tariff-history.recorder';
 
 @Injectable()
 export class SubtaskService {
@@ -210,12 +211,13 @@ export class SubtaskService {
           throw new ConflictException(validationCode.message);
         }
 
-        await this.prisma.tariff.update({
+        const renamedTariff = await this.prisma.tariff.update({
           where: { code: foundSubtask.code },
           data: {
             code: updateSubtaskDto.code,
           },
         });
+        await recordTariffVersion(this.prisma, renamedTariff.id, 'UPDATE');
       }
 
       return response;

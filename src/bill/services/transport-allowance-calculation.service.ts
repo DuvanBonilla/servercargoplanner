@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { StatusOperation, YES_NO } from '@prisma/client';
+import { Prisma, StatusOperation, YES_NO } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { TransportAllowanceService } from 'src/transport-allowance/transport-allowance.service';
 import {
@@ -48,10 +48,26 @@ export class TransportAllowanceCalculationService {
     const ids = [...new Set(operationWorkerIds.filter((id) => Number.isFinite(id)))];
     if (!ids.length) return result;
 
+    // Si el servicio ya se facturó manda el valor congelado en la Bill
+    // (BillTariffSnapshot); si todavía no tiene Bill con snapshot, la tarifa vigente.
+    const hasAllowance: Prisma.Operation_WorkerWhereInput = {
+      OR: [
+        {
+          billDetail: {
+            some: { bill: { tariffSnapshot: { is: { transport_allowance: YES_NO.YES } } } },
+          },
+        },
+        {
+          tariff: { transport_allowance: YES_NO.YES },
+          billDetail: { none: { bill: { tariffSnapshot: { isNot: null } } } },
+        },
+      ],
+    };
+
     const targets = await this.prisma.operation_Worker.findMany({
       where: {
         id: { in: ids },
-        tariff: { transport_allowance: YES_NO.YES },
+        ...hasAllowance,
         operation: { status: { not: StatusOperation.CANCELED } },
       },
       select: {
@@ -75,11 +91,15 @@ export class TransportAllowanceCalculationService {
     const sameDayServices = await this.prisma.operation_Worker.findMany({
       where: {
         id_worker: { in: workerIds },
-        tariff: { transport_allowance: YES_NO.YES },
         operation: { status: { not: StatusOperation.CANCELED } },
-        OR: [
-          { dateStart: { gte: minDay, lte: maxDay } },
-          { dateStart: null, operation: { dateStart: { gte: minDay, lte: maxDay } } },
+        AND: [
+          hasAllowance,
+          {
+            OR: [
+              { dateStart: { gte: minDay, lte: maxDay } },
+              { dateStart: null, operation: { dateStart: { gte: minDay, lte: maxDay } } },
+            ],
+          },
         ],
       },
       select: {

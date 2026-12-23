@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { StatusActivation } from '@prisma/client';
 
 /**
  * Servicio para gestionar tareas
@@ -98,9 +99,13 @@ export class TaskService {
           ? { // Si subsite es null, trae todas las subtasks
               include: {
                 Tariff: {
+                  // Solo tarifas activas: es la lista que se ofrece al crear operaciones
+                  where: { status: StatusActivation.ACTIVE },
                   select: {
                     id: true,
                     code: true,
+                    paysheet_end_date: true,
+                    facturation_end_date: true,
                   },
                 },
               },
@@ -111,9 +116,13 @@ export class TaskService {
               },
               include: {
                 Tariff: {
+                  // Solo tarifas activas: es la lista que se ofrece al crear operaciones
+                  where: { status: StatusActivation.ACTIVE },
                   select: {
                     id: true,
                     code: true,
+                    paysheet_end_date: true,
+                    facturation_end_date: true,
                   },
                 },
               },

@@ -35,6 +35,7 @@ import { SubsiteModule } from './subsite/subsite.module';
 import { SubtaskModule } from './subtask/subtask.module';
 import { CostCenterModule } from './cost-center/cost-center.module';
 import { UnitOfMeasureModule } from './unit-of-measure/unit-of-measure.module';
+import { TariffHistoryModule } from './tariff-history/tariff-history.module';
 import { TariffModule } from './tariff/tariff.module';
 import { ConfigurationModule } from './configuration/configuration.module';
 import { BillModule } from './bill/bill.module';
@@ -88,6 +89,7 @@ import { AppLogModule } from './app-log/app-log.module';
     CostCenterModule,
     UnitOfMeasureModule,
     TariffModule,
+    TariffHistoryModule,
     ConfigurationModule,
     BillModule,
     PermissionModule,

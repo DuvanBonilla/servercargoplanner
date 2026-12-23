@@ -46,6 +46,8 @@ export interface ITransformTariff {
   group_tariff: string;
   settle_payment: string;
   transport_allowance?: string;
+  holiday?: string;
+  holiday_surcharge?: string | null;
   agreed_hours: string;
   OD: string; // Ordinaria Diurna
   ON: string; // Ordinaria Nocturna
@@ -134,6 +136,9 @@ export class TariffTransformerService {
       group_tariff: tariff.group_tariff,
       settle_payment: tariff.settle_payment,
       transport_allowance: tariff.transport_allowance,
+      holiday: tariff.holiday,
+      holiday_surcharge:
+        tariff.holiday_surcharge != null ? Number(tariff.holiday_surcharge) : null,
       agreed_hours: parseFloat(tariff.agreed_hours),
    
       // Horas

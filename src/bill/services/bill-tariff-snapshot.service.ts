@@ -12,6 +12,47 @@ function toStatus(value: any): StatusActivation | null {
   return null;
 }
 
+/** Número finito o null (las tarifas sin dato llegan como null, '' o NaN). */
+function toNumberOrNull(value: any): number | null {
+  if (value == null || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+const SURCHARGE_FIELDS = [
+  'OD', 'ON', 'ED', 'EN', 'FOD', 'FON', 'FED', 'FEN',
+  'FAC_OD', 'FAC_ON', 'FAC_ED', 'FAC_EN', 'FAC_FOD', 'FAC_FON', 'FAC_FED', 'FAC_FEN',
+] as const;
+
+/** Campos que se comparan entre la tarifa congelada y la actual (en este orden). */
+const COMPARABLE_FIELDS: { field: string; type: 'money' | 'number' | 'text' | 'flag' }[] = [
+  { field: 'code', type: 'text' },
+  { field: 'subTaskName', type: 'text' },
+  { field: 'costCenterName', type: 'text' },
+  { field: 'unitOfMeasureName', type: 'text' },
+  { field: 'facturationUnitName', type: 'text' },
+  { field: 'paysheet_tariff', type: 'money' },
+  { field: 'facturation_tariff', type: 'money' },
+  { field: 'agreed_hours', type: 'number' },
+  { field: 'full_tariff', type: 'flag' },
+  { field: 'compensatory', type: 'flag' },
+  { field: 'isSpecial', type: 'flag' },
+  { field: 'alternative_paid_service', type: 'flag' },
+  { field: 'group_tariff', type: 'flag' },
+  { field: 'settle_payment', type: 'flag' },
+  { field: 'holiday', type: 'flag' },
+  { field: 'holiday_surcharge', type: 'number' },
+  { field: 'transport_allowance', type: 'flag' },
+  ...SURCHARGE_FIELDS.map((field) => ({ field, type: 'number' as const })),
+];
+
+export interface TariffChange {
+  field: string;
+  type: 'money' | 'number' | 'text' | 'flag';
+  original: string | number | null;
+  current: string | number | null;
+}
+
 @Injectable()
 export class BillTariffSnapshotService {
   constructor(private prisma: PrismaService) {}
@@ -29,12 +70,44 @@ export class BillTariffSnapshotService {
   ) {
     if (!tariffDetails) return null;
 
-    const hours = tariffDetails.hours ?? {};
     const billHours = opts?.billHours ?? {};
-    const toNumOrNull = (v: any) => (v == null ? null : Number(v));
+    const toNumOrNull = toNumberOrNull;
 
     const data = {
       id_bill,
+      ...this.buildTariffData(tariffDetails),
+      worked_HOD: toNumOrNull(billHours.HOD),
+      worked_HON: toNumOrNull(billHours.HON),
+      worked_HED: toNumOrNull(billHours.HED),
+      worked_HEN: toNumOrNull(billHours.HEN),
+      worked_HFOD: toNumOrNull(billHours.HFOD),
+      worked_HFON: toNumOrNull(billHours.HFON),
+      worked_HFED: toNumOrNull(billHours.HFED),
+      worked_HFEN: toNumOrNull(billHours.HFEN),
+      worked_FAC_HOD: toNumOrNull(billHours.FAC_HOD),
+      worked_FAC_HON: toNumOrNull(billHours.FAC_HON),
+      worked_FAC_HED: toNumOrNull(billHours.FAC_HED),
+      worked_FAC_HEN: toNumOrNull(billHours.FAC_HEN),
+      worked_FAC_HFOD: toNumOrNull(billHours.FAC_HFOD),
+      worked_FAC_HFON: toNumOrNull(billHours.FAC_HFON),
+      worked_FAC_HFED: toNumOrNull(billHours.FAC_HFED),
+      worked_FAC_HFEN: toNumOrNull(billHours.FAC_HFEN),
+      amount_bill: toNumOrNull(billHours.amount_bill),
+      is_backfilled: opts?.isBackfilled ?? false,
+    };
+
+    return this.prisma.billTariffSnapshot.upsert({
+      where: { id_bill },
+      create: data,
+      update: data,
+    });
+  }
+
+  /** Columnas de tarifa del snapshot a partir de un tariffDetails. */
+  private buildTariffData(tariffDetails: any) {
+    const hours = tariffDetails.hours ?? {};
+
+    return {
       id_tariff: tariffDetails.id ?? null,
       code: tariffDetails.code ?? null,
       id_subtask: tariffDetails.subTask?.id ?? null,
@@ -55,8 +128,10 @@ export class BillTariffSnapshotService {
       group_tariff: toYesNo(tariffDetails.group_tariff),
       settle_payment: toYesNo(tariffDetails.settle_payment),
       status: toStatus(tariffDetails.status),
-      agreed_hours:
-        tariffDetails.agreed_hours != null ? Number(tariffDetails.agreed_hours) : null,
+      agreed_hours: toNumberOrNull(tariffDetails.agreed_hours),
+      holiday: tariffDetails.holiday ? toYesNo(tariffDetails.holiday) : null,
+      holiday_surcharge: toNumberOrNull(tariffDetails.holiday_surcharge),
+      transport_allowance: toYesNo(tariffDetails.transport_allowance),
       OD: Number(hours.OD) || 0,
       ON: Number(hours.ON) || 0,
       ED: Number(hours.ED) || 0,
@@ -73,30 +148,130 @@ export class BillTariffSnapshotService {
       FAC_FON: Number(hours.FAC_FON) || 0,
       FAC_FED: Number(hours.FAC_FED) || 0,
       FAC_FEN: Number(hours.FAC_FEN) || 0,
-      worked_HOD: toNumOrNull(billHours.HOD),
-      worked_HON: toNumOrNull(billHours.HON),
-      worked_HED: toNumOrNull(billHours.HED),
-      worked_HEN: toNumOrNull(billHours.HEN),
-      worked_HFOD: toNumOrNull(billHours.HFOD),
-      worked_HFON: toNumOrNull(billHours.HFON),
-      worked_HFED: toNumOrNull(billHours.HFED),
-      worked_HFEN: toNumOrNull(billHours.HFEN),
-      worked_FAC_HOD: toNumOrNull(billHours.FAC_HOD),
-      worked_FAC_HON: toNumOrNull(billHours.FAC_HON),
-      worked_FAC_HED: toNumOrNull(billHours.FAC_HED),
-      worked_FAC_HEN: toNumOrNull(billHours.FAC_HEN),
-      worked_FAC_HFOD: toNumOrNull(billHours.FAC_HFOD),
-      worked_FAC_HFON: toNumOrNull(billHours.FAC_HFON),
-      worked_FAC_HFED: toNumOrNull(billHours.FAC_HFED),
-      worked_FAC_HFEN: toNumOrNull(billHours.FAC_HFEN),
-      is_backfilled: opts?.isBackfilled ?? false,
     };
+  }
 
-    return this.prisma.billTariffSnapshot.upsert({
-      where: { id_bill },
-      create: data,
-      update: data,
+  /**
+   * Diferencias entre la tarifa con la que está calculada la Bill y la tarifa
+   * actual. Solo lectura: no modifica el snapshot.
+   * Sin snapshot, o si el grupo ya apunta a otro servicio, la Bill se recalcula
+   * con la tarifa actual de todos modos, así que no hay diferencias que mostrar.
+   */
+  async compareWithCurrent(id_bill: number, liveTariffDetails: any) {
+    const snapshot = await this.findByBillId(id_bill);
+    const sameTariff =
+      !!snapshot &&
+      (snapshot.id_tariff == null || snapshot.id_tariff === liveTariffDetails?.id);
+
+    const original = sameTariff
+      ? this.toTariffDetailsShape(snapshot)
+      : liveTariffDetails;
+    const changes: TariffChange[] = [];
+
+    if (sameTariff) {
+      const current: any = this.buildTariffData(liveTariffDetails);
+      const frozen: any = snapshot;
+
+      for (const { field, type } of COMPARABLE_FIELDS) {
+        const isNumeric = type === 'money' || type === 'number';
+        const before = isNumeric ? toNumberOrNull(frozen[field]) : (frozen[field] ?? null);
+        const after = isNumeric ? toNumberOrNull(current[field]) : (current[field] ?? null);
+        if (before !== after) {
+          changes.push({ field, type, original: before, current: after });
+        }
+      }
+    }
+
+    return {
+      isBackfilled: snapshot?.is_backfilled ?? false,
+      original,
+      current: liveTariffDetails,
+      changes,
+    };
+  }
+
+  /**
+   * Reemplaza (de forma definitiva) la tarifa congelada por la actual, tras un
+   * recálculo pedido con la tarifa actualizada.
+   */
+  async replaceWithCurrent(id_bill: number, liveTariffDetails: any) {
+    const bill = await this.prisma.bill.findUnique({ where: { id: id_bill } });
+    if (!bill) return null;
+
+    return this.create(id_bill, liveTariffDetails, {
+      billHours: bill,
+      isBackfilled: false,
     });
+  }
+
+  /**
+   * Sustituye en memoria la tarifa en vivo de cada detalle por la congelada de su
+   * Bill, para que listados, compensatorio y Excel muestren la tarifa con la que
+   * se calculó. Hace una sola consulta para todas las Bill.
+   */
+  async applyFrozenTariffs(bills: any[]) {
+    const ids = bills.map((bill) => bill?.id).filter((id) => id != null);
+    if (ids.length === 0) return;
+
+    const snapshots = await this.prisma.billTariffSnapshot.findMany({
+      where: { id_bill: { in: ids } },
+    });
+    const byBill = new Map(snapshots.map((s) => [s.id_bill, s]));
+
+    for (const bill of bills) {
+      const snapshot = byBill.get(bill.id);
+      if (!snapshot) continue;
+
+      for (const detail of bill.billDetails ?? []) {
+        const operationWorker = detail.operationWorker;
+        if (!operationWorker) continue;
+        operationWorker.tariff = this.overlayOnTariff(operationWorker.tariff, snapshot);
+      }
+    }
+  }
+
+  /** Tarifa con la forma del modelo Tariff, sobrescrita con todo lo congelado. */
+  private overlayOnTariff(liveTariff: any, snapshot: any) {
+    const surcharges = Object.fromEntries(
+      SURCHARGE_FIELDS.map((field) => [field, snapshot[field]]),
+    );
+
+    return {
+      ...(liveTariff ?? {}),
+      id: snapshot.id_tariff ?? liveTariff?.id,
+      code: snapshot.code,
+      id_subtask: snapshot.id_subtask,
+      id_costCenter: snapshot.id_costCenter,
+      id_unidOfMeasure: snapshot.id_unidOfMeasure,
+      id_facturation_unit: snapshot.id_facturation_unit,
+      unitOfMeasure: snapshot.id_unidOfMeasure
+        ? { id: snapshot.id_unidOfMeasure, name: snapshot.unitOfMeasureName }
+        : null,
+      facturationUnit: snapshot.id_facturation_unit
+        ? { id: snapshot.id_facturation_unit, name: snapshot.facturationUnitName }
+        : null,
+      paysheet_tariff: Number(snapshot.paysheet_tariff),
+      facturation_tariff: Number(snapshot.facturation_tariff),
+      full_tariff: snapshot.full_tariff,
+      compensatory: snapshot.compensatory,
+      isSpecial: snapshot.isSpecial,
+      alternative_paid_service: snapshot.alternative_paid_service,
+      group_tariff: snapshot.group_tariff,
+      settle_payment: snapshot.settle_payment,
+      status: snapshot.status,
+      agreed_hours: snapshot.agreed_hours,
+      holiday: snapshot.holiday,
+      holiday_surcharge: snapshot.holiday_surcharge,
+      transport_allowance: snapshot.transport_allowance,
+      ...surcharges,
+      subTask: snapshot.id_subtask
+        ? {
+            ...(liveTariff?.subTask?.id === snapshot.id_subtask ? liveTariff.subTask : { code: null }),
+            id: snapshot.id_subtask,
+            name: snapshot.subTaskName,
+          }
+        : null,
+    };
   }
 
   async findByBillId(id_bill: number) {
@@ -104,8 +279,8 @@ export class BillTariffSnapshotService {
   }
 
   /**
-   * Mantiene las horas trabajadas (worked_*) del snapshot iguales a las horas
-   * actuales de la Bill. La tarifa del snapshot NO se toca: es lo único que queda
+   * Mantiene las horas trabajadas (worked_*) y la cantidad de facturación
+   * (amount_bill) del snapshot iguales a las actuales de la Bill. La tarifa del snapshot NO se toca: es lo único que queda
    * amarrado al momento de creación; las horas siguen a la factura cuando se recalcula.
    */
   async syncWorkedHoursFromBill(id_bill: number) {
@@ -132,6 +307,7 @@ export class BillTariffSnapshotService {
         worked_FAC_HFON: num(bill.FAC_HFON),
         worked_FAC_HFED: num(bill.FAC_HFED),
         worked_FAC_HFEN: num(bill.FAC_HFEN),
+        amount_bill: num(bill.amount_bill),
       },
     });
   }
@@ -180,6 +356,7 @@ export class BillTariffSnapshotService {
         FAC_HFON: snapshot.worked_FAC_HFON,
         FAC_HFED: snapshot.worked_FAC_HFED,
         FAC_HFEN: snapshot.worked_FAC_HFEN,
+        amount_bill: snapshot.amount_bill,
       };
       await this.create(id_bill, liveTariffDetails, { billHours });
     } catch (error) {
@@ -230,6 +407,10 @@ export class BillTariffSnapshotService {
       group_tariff: snapshot.group_tariff,
       settle_payment: snapshot.settle_payment,
       agreed_hours: snapshot.agreed_hours != null ? Number(snapshot.agreed_hours) : 0,
+      holiday: snapshot.holiday,
+      holiday_surcharge:
+        snapshot.holiday_surcharge != null ? Number(snapshot.holiday_surcharge) : null,
+      transport_allowance: snapshot.transport_allowance,
       hours: {
         OD: Number(snapshot.OD),
         ON: Number(snapshot.ON),

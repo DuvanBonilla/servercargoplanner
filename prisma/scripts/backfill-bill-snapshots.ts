@@ -61,7 +61,20 @@ function workedFromBill(bill: any) {
   return worked;
 }
 
-function tariffToSnapshotRow(billId: number, bill: any, tariff: any) {
+/**
+ * Momento en que se aplicó en esta BD la función de auxilio de transporte. Las Bill
+ * anteriores quedan con transport_allowance = NO (misma regla que la migración de backfill).
+ */
+async function transportFeatureDate(db: Db): Promise<Date | null> {
+  const rows = await db.$queryRawUnsafe<{ at: Date | null }[]>(
+    `SELECT min("finished_at") AS at FROM "_prisma_migrations"
+      WHERE "migration_name" = '20261214120000_tariff_transport_allowance'`,
+  );
+  return rows[0]?.at ?? null;
+}
+
+function tariffToSnapshotRow(billId: number, bill: any, tariff: any, allowanceSince: Date | null) {
+  const hadAllowance = !!allowanceSince && bill.createdAt >= allowanceSince;
   return {
     id_bill: billId,
     id_tariff: tariff.id,
@@ -85,6 +98,9 @@ function tariffToSnapshotRow(billId: number, bill: any, tariff: any) {
     settle_payment: tariff.settle_payment as YES_NO,
     status: tariff.status ?? null,
     agreed_hours: tariff.agreed_hours ?? null,
+    holiday: (tariff.holiday ?? null) as YES_NO | null,
+    holiday_surcharge: tariff.holiday_surcharge ?? null,
+    transport_allowance: (hadAllowance ? tariff.transport_allowance : 'NO') as YES_NO,
     OD: tariff.OD,
     ON: tariff.ON,
     ED: tariff.ED,
@@ -102,6 +118,7 @@ function tariffToSnapshotRow(billId: number, bill: any, tariff: any) {
     FAC_FED: tariff.FAC_FED,
     FAC_FEN: tariff.FAC_FEN,
     ...workedFromBill(bill),
+    amount_bill: bill.amount_bill ?? null,
     is_backfilled: true,
   };
 }
@@ -111,6 +128,7 @@ async function backfillTariffSnapshots(db: Db, opts: Required<Omit<BackfillOptio
   let lastId = 0;
   let created = 0;
   const unresolved: number[] = [];
+  const allowanceSince = await transportFeatureDate(db);
 
   for (;;) {
     const bills = await db.bill.findMany({
@@ -160,7 +178,7 @@ async function backfillTariffSnapshots(db: Db, opts: Required<Omit<BackfillOptio
         unresolved.push(bill.id);
         continue;
       }
-      rows.push(tariffToSnapshotRow(bill.id, bill, tariff));
+      rows.push(tariffToSnapshotRow(bill.id, bill, tariff, allowanceSince));
     }
 
     if (rows.length > 0 && !dryRun) {

@@ -1,6 +1,6 @@
-import { ConflictException, forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, forwardRef, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { CreateBillDto, GroupBillDto } from './dto/create-bill.dto';
-import { UpdateBillDto } from './dto/update-bill.dto';
+import { UpdateBillDto, TariffSource } from './dto/update-bill.dto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { OperationFinderService } from 'src/operation/services/operation-finder.service';
 import { WorkerGroupAnalysisService } from './services/worker-group-analysis.service';
@@ -37,6 +37,7 @@ export class BillService {
     private readonly operationService: OperationService,
     private billTariffSnapshotService: BillTariffSnapshotService,
     private billDetailSnapshotService: BillDetailSnapshotService,
+    private transportAllowanceService: TransportAllowanceCalculationService,
   ) { }
 
   /**
@@ -49,8 +50,7 @@ export class BillService {
       (g: any) => String(g.groupId) === String(groupId),
     );
     return group?.tariffDetails ?? null;
-    private transportAllowanceService: TransportAllowanceCalculationService,
-  ) { }
+  }
 
   /**
    * Auxilio de transporte de cada trabajador de una Bill: parte del valor diario que
@@ -780,8 +780,7 @@ export class BillService {
       totalPaysheet = paysheetResult.groupResults[0].payroll.totalAmount;
     } else {
       const amount = group.amount || amountDb || 0;
-      totalPaysheet = amount * paysheetTariff;
-      // console.log('Amount:', amount, 'Paysheet Tariff:', paysheetTariff);
+      totalPaysheet = amount * paysheetTariff * this.payUnitsToSettle(matchingGroupSummary, group);
     }
 
     return { totalFacturation, totalPaysheet };
@@ -810,9 +809,22 @@ export class BillService {
     // console.log('=================================');
 
     return {
-      totalPaysheet: amount * paysheetTariff,
+      totalPaysheet:
+        amount * paysheetTariff * this.payUnitsToSettle(matchingGroupSummary, group),
       totalFacturation: amount * facturationTariff,
     };
+  }
+
+  /**
+   * Con "Liquidar pago" = SÍ, la nómina por cantidad se multiplica por las unidades de pago de
+   * los trabajadores (la suma de sus "Pago"). El total de facturación NO cambia: es cantidad ×
+   * tarifa y se reparte entre los trabajadores según su "Pago" (calculateTotalWorker), como en
+   * HORAS. Sin "Liquidar pago", o sin pagos indicados, no cambia nada (1).
+   */
+  private payUnitsToSettle(matchingGroupSummary: any, group: { pays?: any[] }): number {
+    if (matchingGroupSummary?.tariffDetails?.settle_payment !== 'YES') return 1;
+    if (!Array.isArray(group?.pays) || group.pays.length === 0) return 1;
+    return group.pays.reduce((sum, pay) => sum + (Number(pay.pay) || 1), 0);
   }
 
   // Obtener DTO de grupo
@@ -1817,6 +1829,7 @@ export class BillService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    await this.billTariffSnapshotService.applyFrozenTariffs(bills);
 
     // ✅ OPTIMIZACIÓN: Obtener configuraciones UNA SOLA VEZ
     const sundayHoursConfig = await this.configurationService.findOneByName('HORAS_SEMANALES_DOMINGO');
@@ -1963,6 +1976,7 @@ export class BillService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    await this.billTariffSnapshotService.applyFrozenTariffs(bills);
 
     // Calcular compensatorio para cada factura
     const billsWithCompensatory = await Promise.all(
@@ -2112,45 +2126,11 @@ export class BillService {
 
     if (!billDB) return null;
 
-    // Calcular compensatorio (usa la tarifa vigente en billDB, sin tocar
-    // el cálculo financiero existente)
-    const compensatory = await this.calculateCompensatoryForBill(billDB);
+    // ✅ Sustituir la tarifa "en vivo" por la congelada de la Bill, tanto para
+    // mostrar el detalle como para el compensatorio.
+    await this.billTariffSnapshotService.applyFrozenTariffs([billDB]);
 
-    // ✅ Para MOSTRAR el detalle, sustituir la tarifa "en vivo" por la tarifa
-    // congelada al momento de crear la Bill (BillTariffSnapshot), para que el
-    // detalle de la operación no cambie si luego se edita/elimina la Tariff
-    // original.
-    const tariffSnapshot = await this.billTariffSnapshotService.findByBillId(id);
-    if (tariffSnapshot) {
-      const snapshotTariff = {
-        id: tariffSnapshot.id_tariff,
-        code: tariffSnapshot.code,
-        id_subtask: tariffSnapshot.id_subtask,
-        id_costCenter: tariffSnapshot.id_costCenter,
-        id_unidOfMeasure: tariffSnapshot.id_unidOfMeasure,
-        id_facturation_unit: tariffSnapshot.id_facturation_unit,
-        paysheet_tariff: Number(tariffSnapshot.paysheet_tariff),
-        facturation_tariff: Number(tariffSnapshot.facturation_tariff),
-        full_tariff: tariffSnapshot.full_tariff,
-        compensatory: tariffSnapshot.compensatory,
-        isSpecial: tariffSnapshot.isSpecial,
-        alternative_paid_service: tariffSnapshot.alternative_paid_service,
-        group_tariff: tariffSnapshot.group_tariff,
-        settle_payment: tariffSnapshot.settle_payment,
-        subTask: tariffSnapshot.id_subtask
-          ? {
-              id: tariffSnapshot.id_subtask,
-              name: tariffSnapshot.subTaskName,
-              code: null,
-            }
-          : null,
-      };
-      billDB.billDetails?.forEach((detail) => {
-        if (detail.operationWorker) {
-          (detail.operationWorker as any).tariff = snapshotTariff;
-        }
-      });
-    }
+    const compensatory = await this.calculateCompensatoryForBill(billDB);
 
     // ✅ Solo la TARIFA queda amarrada a la de cuando se creó la Bill. El pago de cada
     // trabajador (pay_unit, pay_rate, total_bill, total_paysheet) y las horas se
@@ -2220,6 +2200,37 @@ export class BillService {
     };
   }
 
+  /** Diferencias entre la tarifa de la factura y la tarifa actual (solo lectura). */
+  async getTariffComparison(id: number) {
+    const bill = await this.prisma.bill.findUnique({
+      where: { id },
+      select: { id_operation: true, id_group: true },
+    });
+    if (!bill) {
+      throw new NotFoundException(`Bill with ID ${id} not found`);
+    }
+
+    const operation = await this.validateOperation(bill.id_operation);
+    const tariff = this.currentTariffOf(
+      operation.workerGroups?.find((group) => group.groupId === bill.id_group),
+    );
+
+    if (!tariff?.id) {
+      return {
+        hasCurrentTariff: false,
+        isBackfilled: false,
+        original: null,
+        current: null,
+        changes: [],
+      };
+    }
+
+    return {
+      hasCurrentTariff: true,
+      ...(await this.billTariffSnapshotService.compareWithCurrent(id, tariff)),
+    };
+  }
+
   async update(id: number, updateBillDto: UpdateBillDto, userId: number) {
     // console.log('[BillService] 🔧 Update Bill - Parámetros recibidos:');
     // console.log('- ID Bill:', id);
@@ -2239,6 +2250,9 @@ export class BillService {
       throw new ConflictException(`No se encontró la factura con ID: ${id}`);
     }
 
+    // Tarifa con la que se recalcula: la congelada (por defecto) o la actual.
+    const useCurrentTariff = updateBillDto.tariffSource === TariffSource.CURRENT;
+
     // ✅ MANEJAR ACTUALIZACIÓN DE FECHAS DEL GRUPO
     const shouldUpdateGroupDates = !!(
       updateBillDto.dateStart_group ||
@@ -2252,6 +2266,12 @@ export class BillService {
 
     if (!groupId) {
       throw new ConflictException('No se pudo determinar el ID del grupo para actualizar');
+    }
+
+    // Se valida antes de escribir nada: la tarifa actual puede pedir datos
+    // (horas o cantidad) que esta factura nunca tuvo y el total saldría en 0.
+    if (useCurrentTariff) {
+      await this.assertCanUseCurrentTariff(billDb, groupId, updateBillDto, shouldUpdateGroupDates);
     }
 
     if (shouldUpdateGroupDates) {
@@ -2335,7 +2355,10 @@ export class BillService {
 
     this.validateUpdateGroups([completeUpdateBillDto]);
 
-    const recalcularTotales = this.shouldRecalculateTotals([completeUpdateBillDto]) || shouldUpdateGroupDates;
+    const recalcularTotales =
+      useCurrentTariff ||
+      this.shouldRecalculateTotals([completeUpdateBillDto]) ||
+      shouldUpdateGroupDates;
 
     await this.updateBillFields(id, [completeUpdateBillDto], existingBill, userId);
 
@@ -2348,6 +2371,7 @@ export class BillService {
         billDb.id_operation,
         Number(billDb.amount),
         billDb,
+        useCurrentTariff,
       );
     } else {
       await this.updateBillDetailsOnly(
@@ -2589,6 +2613,109 @@ export class BillService {
     };
   }
 
+  /**
+   * `tariffDetails` es la tarifa de la fecha de inicio del grupo; la de hoy queda
+   * en `currentTariffDetails` cuando son distintas.
+   */
+  private currentTariffOf(group: any) {
+    return group?.currentTariffDetails ?? group?.tariffDetails;
+  }
+
+  /**
+   * Los cálculos leen la unidad de medida de `schedule` y los
+   * valores de `tariffDetails`. Se alinean con la tarifa que realmente se va a
+   * usar (congelada o actual), igual que al crear la factura.
+   */
+  private applyTariffToGroup(summary: any) {
+    const tariff = summary?.tariffDetails;
+    if (!tariff?.unitOfMeasure?.name) return;
+
+    summary.schedule = {
+      ...summary.schedule,
+      unit_of_measure: tariff.unitOfMeasure.name,
+      facturation_unit: tariff.facturationUnit?.name ?? null,
+    };
+    summary.paysheet_tariff = tariff.paysheet_tariff;
+    summary.facturation_tariff = tariff.facturation_tariff;
+    summary.agreed_hours = tariff.agreed_hours;
+    summary.hours = tariff.hours;
+    summary.group_tariff = tariff.group_tariff;
+  }
+
+  /** Verifica que la factura tenga los datos que exige la tarifa actual. */
+  private async assertCanUseCurrentTariff(
+    billDb: any,
+    groupId: string,
+    dto: UpdateBillDto,
+    datesChanged: boolean,
+  ) {
+    const operation = await this.validateOperation(billDb.id_operation);
+    const tariff = this.currentTariffOf(
+      operation.workerGroups?.find((group) => group.groupId === groupId),
+    );
+
+    if (!tariff?.id) {
+      throw new BadRequestException(
+        'This group has no current tariff to recalculate with.',
+      );
+    }
+
+    const isAlternative = tariff.alternative_paid_service === 'YES';
+    const paysheetUnit = tariff.unitOfMeasure?.name;
+    const billingUnit = isAlternative
+      ? (tariff.facturationUnit?.name ?? paysheetUnit)
+      : paysheetUnit;
+    const isQuantity = (unit?: string | null) => unit !== 'HORAS' && unit !== 'JORNAL';
+    const unitKind = (unit?: string | null) => (isQuantity(unit) ? 'QUANTITY' : unit);
+
+    // Solo se exigen datos cuando cambia el tipo de tarifa frente a la de la factura.
+    const snapshot = await this.billTariffSnapshotService.findByBillId(billDb.id);
+    const originalPaysheetUnit = snapshot?.unitOfMeasureName ?? paysheetUnit;
+    const originalBillingUnit = !snapshot
+      ? billingUnit
+      : snapshot.alternative_paid_service === 'YES'
+        ? (snapshot.facturationUnitName ?? originalPaysheetUnit)
+        : originalPaysheetUnit;
+    const paysheetChanged = unitKind(originalPaysheetUnit) !== unitKind(paysheetUnit);
+    const billingChanged = unitKind(originalBillingUnit) !== unitKind(billingUnit);
+
+    // Con cambio de fechas se recalcula con las distribuciones ya guardadas.
+    const sumHours = (prefix: '' | 'FAC_', sent: any) =>
+      ['HOD', 'HON', 'HED', 'HEN', 'HFOD', 'HFON', 'HFED', 'HFEN'].reduce(
+        (total, key) =>
+          total + (Number(datesChanged ? billDb[`${prefix}${key}`] : sent?.[key]) || 0),
+        0,
+      );
+
+    const quantity = isAlternative
+      ? Number(dto.amount) || Number(billDb.amount) || 0
+      : Number(dto.amount ?? billDb.amount) || 0;
+    const billingQuantity =
+      Number(dto.amount_bill) || Number(billDb.amount_bill) || quantity;
+
+    const missing: string[] = [];
+    if (paysheetChanged && paysheetUnit === 'HORAS' && sumHours('', dto.paysheetHoursDistribution) <= 0) {
+      missing.push('paysheet hours');
+    }
+    if (paysheetChanged && isQuantity(paysheetUnit) && quantity <= 0) {
+      missing.push('quantity');
+    }
+    if (billingChanged && tariff.group_tariff !== 'YES') {
+      if (billingUnit === 'HORAS' && sumHours('FAC_', dto.billHoursDistribution) <= 0) {
+        missing.push('billing hours');
+      }
+      if (isAlternative && isQuantity(billingUnit) && billingQuantity <= 0) {
+        missing.push('billing quantity');
+      }
+    }
+
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        `The current tariff requires data this bill does not have: ${missing.join(', ')}.`,
+      );
+    }
+  }
+
   private validateUpdateGroups(groups: GroupBillDto[]) {
     if (!groups || groups.length === 0) {
       throw new ConflictException(
@@ -2731,6 +2858,7 @@ export class BillService {
     id_operation: number,
     amountDb: number,
     billDb?: any,
+    useCurrentTariff = false,
   ) {
     // console.log('=== NUEVO RECALCULO ===');
 
@@ -2753,14 +2881,13 @@ export class BillService {
       );
     }
 
-    // ✅ Usar la tarifa congelada al momento de crear la Bill (si existe y el servicio del
-    // grupo no cambió) en vez de la tarifa en vivo, para que recalcular una factura vieja
-    // (p. ej. al agregar/quitar un trabajador) no traiga valores actuales.
-    matchingGroupSummary.tariffDetails =
-      await this.billTariffSnapshotService.resolveTariffDetailsForRecalculation(
-        id,
-        matchingGroupSummary.tariffDetails,
-      );
+    // La tarifa ya no queda amarrada a la factura: se recalcula con la que rige en la fecha de
+    // inicio del grupo (su rango de vigencia), que ya viene en `tariffDetails`. Si el usuario
+    // pidió la tarifa actual (solo por API) se usa la de hoy.
+    if (useCurrentTariff) {
+      matchingGroupSummary.tariffDetails = this.currentTariffOf(matchingGroupSummary);
+    }
+    this.applyTariffToGroup(matchingGroupSummary);
 
     // ✅ OBTENER LA DURACIÓN ACTUALIZADA DEL GRUPO DESDE LA BD
     const currentBill = await this.prisma.bill.findUnique({
@@ -2859,6 +2986,13 @@ export class BillService {
         id_user: userId,
       },
     });
+
+    // Solo después de un recálculo válido: la tarifa usada pasa a ser la que se muestra y
+    // se guarda para esa factura (la anterior se descarta).
+    await this.billTariffSnapshotService.replaceWithCurrent(
+      id,
+      matchingGroupSummary.tariffDetails,
+    );
 
     await this.syncSnapshotsAfterRecalculation(id);
   }
@@ -3120,6 +3254,7 @@ export class BillService {
           id,
           matchingGroupSummary.tariffDetails,
         );
+      this.applyTariffToGroup(matchingGroupSummary);
 
       const operationWorkers = await this.prisma.operation_Worker.findMany({
         where: {
@@ -4159,6 +4294,7 @@ export class BillService {
       orderBy: { createdAt: 'desc' },
       take: safeLimit, // Limitar número de resultados
     });
+    await this.billTariffSnapshotService.applyFrozenTariffs(bills);
 
     // Procesar solo las bills obtenidas (máximo 50)
     const sundayHoursConfig = await this.configurationService.findOneByName('HORAS_SEMANALES_DOMINGO');
@@ -4329,6 +4465,7 @@ export class BillService {
       orderBy: { id: 'desc' }, // Ordenar por ID para cursor consistente
       take: safeLimit + 1, // Tomar uno extra para saber si hay más páginas
     });
+    await this.billTariffSnapshotService.applyFrozenTariffs(bills);
 
     // Determinar si hay más páginas
     const hasNextPage = bills.length > safeLimit;
@@ -4691,6 +4828,7 @@ export class BillService {
         take: itemsPerPage,
         orderBy: { createdAt: 'desc' },
       });
+      await this.billTariffSnapshotService.applyFrozenTariffs(bills);
 
       // Calcular metadatos de paginación
       const totalPages = Math.ceil(totalItems / itemsPerPage);
@@ -4812,6 +4950,7 @@ export class BillService {
       },
       orderBy: { id: 'desc' },
     });
+    await this.billTariffSnapshotService.applyFrozenTariffs(bills);
 
     const sundayHoursConfig =
       await this.configurationService.findOneByName('HORAS_SEMANALES_DOMINGO');
@@ -5122,6 +5261,7 @@ export class BillService {
     const bills = await this.prisma.bill.findMany({
       where,
       select: {
+        id: true,
         id_operation: true,
         week_number: true,
         number_of_hours: true,
@@ -5278,6 +5418,7 @@ export class BillService {
         id_operation: 'desc',
       },
     });
+    await this.billTariffSnapshotService.applyFrozenTariffs(bills);
 
     const operationIds = bills.map(b => b.id_operation);
 

@@ -303,6 +303,18 @@ Obtiene la información detallada de un Bill específico (factura) incluyendo:
     return bill;
   }
 
+  @Get(':id/tariff-comparison')
+  @ApiOperation({
+    summary: 'Compare the bill tariff with the current tariff',
+    description:
+      'Read only. Returns the tariff stored on the bill, the current tariff and the fields that differ. Used before recalculating with tariffSource = CURRENT.',
+  })
+  @ApiResponse({ status: 200, description: 'Comparison generated' })
+  @ApiResponse({ status: 404, description: 'Bill not found' })
+  async getTariffComparison(@Param('id', ParseIntPipe) id: number) {
+    return this.billService.getTariffComparison(id);
+  }
+
   @Get(':id/transport-allowance')
   @ApiOperation({
     summary: 'Get the transport allowance of each worker in a bill',

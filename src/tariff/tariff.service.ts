@@ -4,6 +4,19 @@ import { UpdateTariffDto } from './dto/update-tariff.dto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { ValidationService } from 'src/common/validation/validation.service';
 import { YES_NO } from '@prisma/client';
+import {
+  applyDueVersions,
+  applyTariffUpdate,
+  buildVersion,
+  closeTariffVersion,
+  findRates,
+  RateRanges,
+  recordTariffVersion,
+  removeScheduledRate,
+  todayInColombia,
+} from 'src/tariff-history/tariff-history.recorder';
+import { findVersionForDay } from 'src/tariff-history/tariff-version.resolver';
+import { loadRates, validateCurrentEnds } from 'src/tariff-history/tariff-rates';
 
 /** Unit of measure whose tariffs ask for agreed hours (same rule as the web tariff form) */
 const AGREED_HOURS_UNIT = 'JORNAL';
@@ -21,6 +34,7 @@ const HOLIDAY_FACTOR_FIELDS = [
   'FAC_FEN',
 ] as const;
 const NO_HOLIDAY_FACTOR = 1;
+const INVALID_RANGE = 'The end date of a rate cannot be before its start date';
 /** Site whose tariffs get transport allowance = YES by default */
 const TRANSPORT_ALLOWANCE_DEFAULT_SITE = 'SANTA MARTA';
 
@@ -30,6 +44,26 @@ export class TariffService {
     private prisma: PrismaService,
     private validation: ValidationService,
   ) {}
+
+  /** Separates the validity dates (not Tariff columns) from the tariff data */
+  private splitRanges<T extends Partial<CreateTariffDto>>(dto: T) {
+    const {
+      paysheetStartDate,
+      paysheetEndDate,
+      facturationStartDate,
+      facturationEndDate,
+      ...data
+    } = dto;
+    const ranges: RateRanges = {
+      paysheet: { start: paysheetStartDate, end: paysheetEndDate },
+      facturation: { start: facturationStartDate, end: facturationEndDate },
+    };
+    const today = todayInColombia();
+    const invalid = Object.values(ranges).some(
+      ({ start, end }) => end && end < (start ?? today),
+    );
+    return { data, ranges, invalid };
+  }
 
   private unitUsesAgreedHours(unitName?: string | null): boolean {
     return unitName === AGREED_HOURS_UNIT;
@@ -83,11 +117,14 @@ export class TariffService {
           createTariffDto.id_costCenter,
         );
       }
+      const { data, ranges, invalid } = this.splitRanges(createTariffDto);
+      if (invalid) {
+        return { message: INVALID_RANGE, status: 400 };
+      }
       const response = await this.prisma.tariff.create({
-        data: {
-          ...createTariffDto,
-        },
+        data,
       });
+      await recordTariffVersion(this.prisma, response.id, 'CREATE', response.id_user, ranges);
       return response;
     } catch (error) {
       console.error('Error creating tariff:', error);
@@ -202,14 +239,84 @@ export class TariffService {
     }
   }
 
-  async update(id: number, updateTariffDto: UpdateTariffDto, id_site?: number) {
+  /**
+   * Tarifa con los datos que rigen para un servicio que inicia el día indicado,
+   * en la misma forma plana que entrega el listado de tarifas.
+   */
+  async findEffective(id: number, date: string, id_site?: number) {
+    const tariff = await this.findOne(id, id_site);
+    if (tariff['status'] === 404) {
+      return tariff;
+    }
+    const version = await findVersionForDay(this.prisma, id, date);
+    if (!version) {
+      return tariff;
+    }
+    const {
+      id: _id, id_tariff, action, valid_from, valid_to, pending, createdAt, id_user,
+      status, code, id_subtask, id_costCenter, id_unidOfMeasure, pay_units,
+      ...values
+    } = version;
+    return {
+      ...tariff,
+      ...values,
+      id_unidOfMeasure: id_unidOfMeasure ?? tariff['id_unidOfMeasure'],
+    };
+  }
+
+  /** Rangos de vigencia de nómina y facturación */
+  async findRates(id: number, id_site?: number) {
+    const tariff = await this.findOne(id, id_site);
+    if (tariff['status'] === 404) {
+      return tariff;
+    }
+    return findRates(this.prisma, id);
+  }
+
+  /** Elimina un rango programado que todavía no ha empezado */
+  async removeRate(id: number, idRate: number, id_site?: number, userId?: number) {
+    const tariff = await this.findOne(id, id_site);
+    if (tariff['status'] === 404) {
+      return tariff;
+    }
+    const result = await this.prisma.$transaction(
+      (tx) => removeScheduledRate(tx, id, idRate, userId ?? null),
+      { timeout: 30000 },
+    );
+    if (result === 'NOT_FOUND') {
+      return { status: 404, message: 'Rate range not found' };
+    }
+    if (result === 'STARTED') {
+      return { status: 400, message: 'Only rate ranges that have not started can be deleted' };
+    }
+    return { message: 'Rate range deleted' };
+  }
+
+  async update(id: number, updateTariffDto: UpdateTariffDto, id_site?: number, userId?: number) {
     try {
+      // Un cambio programado que ya venció debe estar aplicado antes de comparar
+      await this.prisma.$transaction((tx) => applyDueVersions(tx, id));
+
       const validateId = await this.findOne(id, id_site);
       if (validateId['status'] === 404) {
         return validateId;
       }
       
-      const dataToUpdate: any = { ...updateTariffDto };
+      const { paysheetCurrentEndDate, facturationCurrentEndDate, ...tariffDto } = updateTariffDto;
+      const currentEnds = { paysheet: paysheetCurrentEndDate, facturation: facturationCurrentEndDate };
+      const { data, ranges, invalid } = this.splitRanges(tariffDto);
+      if (invalid) {
+        return { message: INVALID_RANGE, status: 400 };
+      }
+      const invalidEnd = validateCurrentEnds(
+        await loadRates(this.prisma, id),
+        currentEnds,
+        todayInColombia(),
+      );
+      if (invalidEnd) {
+        return { message: invalidEnd, status: 400 };
+      }
+      const dataToUpdate: any = { ...data };
       
       if (updateTariffDto.alternative_paid_service === 'NO') {
         dataToUpdate.id_facturation_unit = null;
@@ -290,12 +397,27 @@ export class TariffService {
           return obj;
         }, {});
 
-      const response = await this.prisma.tariff.update({
-        where: { id },
-        data: filteredData,
-      });
-      
-      return response;
+      // La tarifa y su historial se guardan juntos: los cálculos dependen de ambos
+      return await this.prisma.$transaction(
+        async (tx) => {
+          const before = await buildVersion(tx, id);
+          await tx.tariff.update({
+            where: { id },
+            data: filteredData,
+          });
+          const scheduledDates = await applyTariffUpdate(
+            tx,
+            id,
+            before!,
+            ranges,
+            userId ?? null,
+            currentEnds,
+          );
+          const response = await tx.tariff.findUnique({ where: { id } });
+          return { ...response!, scheduledDates };
+        },
+        { timeout: 30000 },
+      );
     } catch (error) {
       console.error('Error updating tariff:', error);
       throw new Error('Error updating tariff');
@@ -311,6 +433,7 @@ export class TariffService {
       const response = await this.prisma.tariff.delete({
         where: { id },
       });
+      await closeTariffVersion(this.prisma, id);
       return response;
     } catch (error) {
       console.error('Error removing tariff:', error);

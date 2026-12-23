@@ -6,6 +6,12 @@ import { IsEnum } from 'class-validator';
 import { BillStatus } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
 
+/** Tariff used to recalculate a bill. */
+export enum TariffSource {
+  ORIGINAL = 'ORIGINAL',
+  CURRENT = 'CURRENT',
+}
+
 /**
  * DTO para actualizar un Bill existente.
  * 
@@ -156,7 +162,16 @@ export class UpdateBillDto {
   @Type(() => WorkerPay)
   pays!: WorkerPay[];
 
-  
+  @ApiProperty({
+    enum: TariffSource,
+    default: TariffSource.ORIGINAL,
+    description:
+      'ORIGINAL recalculates with the tariff stored on the bill. CURRENT recalculates with the current tariff and permanently replaces the stored one.',
+    required: false,
+  })
+  @IsOptional()
+  @IsEnum(TariffSource)
+  tariffSource?: TariffSource;
 }
 
 export class UpdateBillStatusDto {

@@ -13,6 +13,11 @@ import {
   TariffTransformerService,
 } from 'src/tariff/service/tariff-transformer.service';
 import { createTariffInclude } from '../../tariff/entities/tariff-include.types';
+import { formatColombianISODate } from 'src/common/utils/dateColombia';
+import {
+  applyVersionToTariff,
+  findVersionForDay,
+} from 'src/tariff-history/tariff-version.resolver';
 
 /**
  * Servicio para buscar operaciones
@@ -516,6 +521,11 @@ export class OperationFinderService {
         // console.log(`Grupo ${group.groupId} - op_duration:`, group.op_duration);
       });
 
+      await this.applyTariffVersionsByDate(
+        transformedOperation.workerGroups,
+        operation.dateStart,
+      );
+
       // ✅ VERIFICAR QUE op_duration ESTÉ EN LA RESPUESTA FINAL
       // console.log('=== RESPUESTA FINAL ===');
       // console.log('transformedOperation.op_duration:', transformedOperation.op_duration);
@@ -532,6 +542,34 @@ export class OperationFinderService {
     } catch (error) {
       console.error(`Error finding operation with ID ${operationId}:`, error);
       throw new Error((error as Error).message);
+    }
+  }
+
+  /**
+   * Cada grupo se calcula con la tarifa que regía en su fecha de inicio. Si no es
+   * la de hoy, reemplaza sus datos de cálculo y deja la actual en
+   * `currentTariffDetails` para el recálculo con tarifa actualizada.
+   */
+  private async applyTariffVersionsByDate(groups: any[], operationDateStart: Date) {
+    for (const group of groups) {
+      const tariff = group.tariffDetails;
+      if (!tariff?.id) continue;
+
+      const day =
+        group.schedule?.dateStart ?? formatColombianISODate(operationDateStart);
+      const version = await findVersionForDay(this.prisma, tariff.id, day);
+      if (!version) continue;
+
+      const dated = applyVersionToTariff(tariff, version);
+      group.currentTariffDetails = tariff;
+      group.tariffDetails = dated;
+      group.schedule = {
+        ...group.schedule,
+        id_unit_of_measure: dated.unitOfMeasure?.id ?? null,
+        unit_of_measure: dated.unitOfMeasure?.name ?? null,
+        id_facturation_unit: dated.facturationUnit?.id ?? null,
+        facturation_unit: dated.facturationUnit?.name ?? null,
+      };
     }
   }
 }

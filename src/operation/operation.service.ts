@@ -3057,31 +3057,39 @@ export class OperationService {
         // ✅ SI ES OPERACIÓN COMPLETADA Y HAY CAMBIOS EN TRABAJADORES, RECALCULAR FACTURA
         if (isCompletedOperation) {
           console.log('[OperationService] 🔄 Operación COMPLETED detectada, procesando cambios en trabajadores...');
+          const groupsBefore = await this.getGroupSignatures(id);
+
           await this.processWorkersOperationsV2(id, workers, true); // ✅ Pasar flag isCompleted
 
-          // Buscar y recalcular factura
+          // Recalcular la factura de CADA grupo cuyos trabajadores cambiaron.
+          // Se usa siempre la tarifa congelada de la factura.
           try {
-            const bill = await this.prisma.bill.findFirst({
-              where: { id_operation: id },
+            const groupsAfter = await this.getGroupSignatures(id);
+            const changedGroups = [...groupsAfter.keys()].filter(
+              (groupId) => groupsAfter.get(groupId) !== groupsBefore.get(groupId),
+            );
+
+            const bills = await this.prisma.bill.findMany({
+              where: { id_operation: id, id_group: { in: changedGroups } },
+              select: { id: true },
             });
 
-            if (bill) {
-              console.log(`[OperationService] 📄 Factura encontrada (ID: ${bill.id}), recalculando por cambios en trabajadores...`);
-
+            if (bills.length > 0) {
               // Importar dinámicamente BillService para evitar dependencia circular
               const { BillService } = await import('../bill/bill.service');
               const billService = this.moduleRef.get(BillService, { strict: false });
 
-              // Recalcular la factura por cambios en trabajadores
-              await billService.recalculateBillAfterOpDurationChange(bill.id, id);
-
-              // console.log(`[OperationService] ✅ Factura ${bill.id} recalculada por cambios en trabajadores`);
+              for (const bill of bills) {
+                try {
+                  await billService.recalculateBillAfterOpDurationChange(bill.id, id);
+                } catch (error) {
+                  // Un grupo que falle no debe impedir recalcular los demás
+                  console.error(`[OperationService] ❌ Error recalculando factura ${bill.id}:`, (error as Error).message);
+                }
+              }
             }
-            // else {
-            //   console.log('[OperationService] ⚠️ No se encontró factura para esta operación completada');
-            // }
           } catch (error) {
-            console.error('[OperationService] ❌ Error recalculando factura por cambios en trabajadores:', (error as Error).message);
+            console.error('[OperationService] ❌ Error recalculando facturas por cambios en trabajadores:', (error as Error).message);
             // No lanzar error para no bloquear la actualización de la operación
           }
         } else {
@@ -4021,6 +4029,35 @@ if (feedingCount > 0 && !confirmDelete) {
   }
 }
 
+
+  /** Huella de los trabajadores de cada grupo, para saber qué grupos cambiaron. */
+  private async getGroupSignatures(operationId: number): Promise<Map<string, string>> {
+    const rows = await this.prisma.operation_Worker.findMany({
+      where: { id_operation: operationId },
+      select: {
+        id_group: true,
+        id_worker: true,
+        id_tariff: true,
+        id_task: true,
+        id_subtask: true,
+        dateStart: true,
+        dateEnd: true,
+        timeStart: true,
+        timeEnd: true,
+      },
+      orderBy: { id: 'asc' },
+    });
+
+    const groups = new Map<string, string[]>();
+    for (const { id_group, ...worker } of rows) {
+      const key = id_group ?? '';
+      groups.set(key, [...(groups.get(key) ?? []), JSON.stringify(worker)]);
+    }
+
+    return new Map(
+      [...groups].map(([key, workers]) => [key, workers.sort().join('|')]),
+    );
+  }
 
   private async processWorkersOperationsV2(operationId: number, workersOps: any, isCompleted: boolean = false) {
     // console.log('[OperationService] Procesando operaciones de trabajadores V2:', JSON.stringify(workersOps, null, 2));

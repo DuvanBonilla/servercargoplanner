@@ -29,7 +29,7 @@ import { TransportAllowanceModule } from 'src/transport-allowance/transport-allo
     HoursCalculationService,
     BaseCalculationService,
     BillTariffSnapshotService,
-    BillDetailSnapshotService
+    BillDetailSnapshotService,
     TransportAllowanceCalculationService,
   ],
   exports:[BillService],
