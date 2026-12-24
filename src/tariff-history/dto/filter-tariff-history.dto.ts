@@ -12,6 +12,7 @@ import {
 } from 'class-validator';
 
 export const TARIFF_HISTORY_SORT_FIELDS = [
+  'createdAt',
   'valid_from',
   'valid_to',
   'code',
@@ -73,7 +74,7 @@ export class ExportTariffHistoryDto {
   search?: string;
 
   @ApiPropertyOptional({
-    description: 'Column to sort by (default: valid_from)',
+    description: 'Column to sort by (default: createdAt, last modified first)',
     enum: TARIFF_HISTORY_SORT_FIELDS,
   })
   @IsOptional()

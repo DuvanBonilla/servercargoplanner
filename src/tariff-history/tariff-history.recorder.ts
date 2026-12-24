@@ -294,6 +294,21 @@ async function refresh(db: Db, id_tariff: number, id_user: number | null) {
 }
 
 /**
+ * El histórico muestra primero lo último modificado (orden por createdAt). Una corrección en
+ * el mismo registro no crea otro, así que se actualiza la fecha de las versiones de esos días.
+ */
+async function markAsModified(db: Db, id_tariff: number, days: string[]) {
+  const versions = await loadVersions(db, id_tariff);
+  const ids = days.flatMap((day) => findInForce(versions, day)?.id ?? []);
+  if (!ids.length) return;
+
+  await db.tariffHistory.updateMany({
+    where: { id: { in: ids } },
+    data: { createdAt: new Date() },
+  });
+}
+
+/**
  * Registra una edición ya guardada en la fila de la tarifa. `before` son los
  * valores que tenía antes. El precio y los recargos quedan en un rango de
  * vigencia nuevo (cuando cambian o se envían fechas) y la fila vuelve a quedar
@@ -380,6 +395,7 @@ export async function applyTariffUpdate(
   await refresh(db, id_tariff, id_user);
 
   const days = [...newRanges.map((r) => r.start), ...byDay.keys()];
+  await markAsModified(db, id_tariff, endPlans.length ? [...days, today] : days);
   return [...new Set(days.filter((day) => day > today))].sort();
 }
 

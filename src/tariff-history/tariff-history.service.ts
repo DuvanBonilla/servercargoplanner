@@ -141,9 +141,9 @@ export class TariffHistoryService {
     return where;
   }
 
-  /** Por defecto, lo último que cambió primero. El id desempata para que el orden sea estable. */
+  /** Por defecto, lo último modificado primero. El id desempata para que el orden sea estable. */
   private buildOrderBy(filters: ExportTariffHistoryDto): Prisma.TariffHistoryOrderByWithRelationInput[] {
-    const field = filters.sortBy ?? 'valid_from';
+    const field = filters.sortBy ?? 'createdAt';
     const direction = filters.sortDir ?? 'desc';
     const column: Prisma.TariffHistoryOrderByWithRelationInput =
       field === 'valid_to'
