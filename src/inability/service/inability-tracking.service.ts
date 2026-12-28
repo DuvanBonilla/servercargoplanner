@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { Injectable } from '@nestjs/common';
 import { InabilityRecoveryStatus, Prisma } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -189,7 +190,7 @@ export class InabilityTrackingService {
         worker: { select: { id_site: true, dni: true, Site: { select: { name: true } } } },
       },
     });
-    if (!row || (role !== 'SUPERADMIN' && siteId !== undefined && row.worker.id_site !== siteId)) {
+    if (!row || (!hasAllSites(role) && siteId !== undefined && row.worker.id_site !== siteId)) {
       return { status: 404, message: `Inability with id ${id} not found` } as ServiceError;
     }
     return row;

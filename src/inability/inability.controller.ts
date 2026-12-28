@@ -182,7 +182,7 @@ export class InabilityController {
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
   @ApiResponse({ status: 403, description: 'User role is not allowed or worker of another site' })
   @ApiResponse({ status: 404, description: 'Inability or EPS not found' })
-  @ApiResponse({ status: 409, description: 'OVERLAP, DUPLICATE_CERTIFICATE or HAS_EXTENSIONS' })
+  @ApiResponse({ status: 409, description: 'ALREADY_REGISTERED (same dates), OVERLAP, DUPLICATE_CERTIFICATE or HAS_EXTENSIONS' })
   async updateDetails(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateInabilityDetailsDto,
@@ -462,7 +462,7 @@ export class InabilityController {
   @ApiResponse({ status: 401, description: 'Missing, invalid or expired token' })
   @ApiResponse({ status: 403, description: 'User role is not allowed, worker of another site or certificate read by another user' })
   @ApiResponse({ status: 404, description: 'Worker, EPS or certificate upload not found (expired)' })
-  @ApiResponse({ status: 409, description: 'WORKER_MISMATCH, OVERLAP or DUPLICATE_CERTIFICATE' })
+  @ApiResponse({ status: 409, description: 'WORKER_MISMATCH, ALREADY_REGISTERED (same dates), OVERLAP or DUPLICATE_CERTIFICATE' })
   async register(
     @Body() dto: RegisterInabilityDto,
     @CurrentUser('userId') userId: number,

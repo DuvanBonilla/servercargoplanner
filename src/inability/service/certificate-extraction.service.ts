@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -67,7 +68,7 @@ export class CertificateExtractionService {
       select: { id: true, name: true, dni: true, id_site: true },
     });
     if (!worker) return { status: 404, message: `Worker with id ${id_worker} not found` };
-    if (role !== 'SUPERADMIN' && siteId !== undefined && worker.id_site !== siteId) {
+    if (!hasAllSites(role) && siteId !== undefined && worker.id_site !== siteId) {
       return { status: 403, message: 'Not authorized to register inabilities of workers from another site' };
     }
     const today = getColombianToday();
@@ -340,7 +341,7 @@ export class CertificateExtractionService {
         where: { dni: certificateDocument },
         select: { id: true, name: true, dni: true, status: true, id_site: true },
       });
-      if (found && (role === 'SUPERADMIN' || siteId === undefined || found.id_site === siteId)) {
+      if (found && (hasAllSites(role) || siteId === undefined || found.id_site === siteId)) {
         suggestedWorker = { id: found.id, name: found.name, dni: found.dni, status: found.status };
       } else if (found) {
         suggestedWorkerOtherSite = true; // existe en otra sede: no se exponen sus datos

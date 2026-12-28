@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { Injectable } from '@nestjs/common';
 import { ContractType, Prisma, StatusActivation, WorkerType } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -89,7 +90,7 @@ export class WorkerContractService {
   }
 
   private canAccessSite(workerSite: number, siteId?: number, role?: string) {
-    return role === 'SUPERADMIN' || siteId === undefined || workerSite === siteId;
+    return hasAllSites(role) || siteId === undefined || workerSite === siteId;
   }
 
   private async validateCompany(tx: Db, id_company: number): Promise<ServiceError | null> {
@@ -525,7 +526,7 @@ export class WorkerContractService {
           endDate: { not: null, lte: addColombianDays(today, horizon) },
           worker: {
             status: { not: 'DEACTIVATED' },
-            ...(role === 'SUPERADMIN' || siteId === undefined ? {} : { id_site: siteId }),
+            ...(hasAllSites(role) || siteId === undefined ? {} : { id_site: siteId }),
           },
         },
         include: {

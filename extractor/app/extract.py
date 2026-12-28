@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections.abc import Callable
 
 from app import vision
 from app.formats import nueva_eps, sura
@@ -26,6 +27,20 @@ FORMATS = [nueva_eps, sura]
 # Formatos sin lector local que se reconocen por su título (los lee la IA).
 # Mutualser: "Mutualser EPS / Certificado de Incapacidad"
 TITLE_ONLY_FORMATS = {"MUTUALSER": ("MUTUALSER",)}
+
+# Nombres de aseguradoras que expiden el SOAT
+SOAT_INSURER = re.compile(r"SEGUROS|ASEGURADORA|PREVISORA|SOAT")
+# Aseguradoras del SOAT: texto sin espacios (el OCR los pierde) -> nombre oficial
+SOAT_INSURERS = {
+    "PREVISORA": "La Previsora S.A. Compañía de Seguros",
+    "SEGUROSDELESTADO": "Seguros del Estado S.A.",
+    "MUNDIALDESEGUROS": "Compañía Mundial de Seguros S.A.",
+    "SEGUROSMUNDIAL": "Compañía Mundial de Seguros S.A.",
+    "AXACOLPATRIASEGUROS": "AXA Colpatria Seguros S.A.",
+    "SEGUROSGENERALESSURAMERICANA": "Seguros Generales Suramericana S.A.",
+    "ASEGURADORASOLIDARIA": "Aseguradora Solidaria de Colombia",
+    "SEGUROSCOMERCIALESBOLIVAR": "Seguros Comerciales Bolívar S.A.",
+}
 
 # Máximo de páginas a revisar: el archivo puede traer la historia clínica completa
 MAX_PAGES = 15
@@ -55,6 +70,29 @@ def _format_name(module, header: str, entity: Entity) -> str:
         if any(k in compact for k in keywords):
             return name
     return f"AI_{entity.type}" if entity.type != "UNKNOWN" else "UNKNOWN"
+
+
+def _known_insurer(text: str) -> str | None:
+    compact = re.sub(r"\s+", "", plain(text))
+    return next((name for key, name in SOAT_INSURERS.items() if key in compact), None)
+
+
+def _soat_entity(entity: Entity, fields: dict[str, ExtractedField], page_text: Callable[[], str]) -> Entity:
+    """Aseguradora del SOAT con su nombre oficial (salvo origen laboral: sería una ARL).
+
+    Si es un accidente de tránsito y el modelo no leyó la entidad, se busca la
+    aseguradora en el texto de la página con el OCR local (`page_text`, sin IA).
+    """
+    value = lambda key: str(fields[key].value or "") if key in fields else ""  # noqa: E731
+    if entity.type in ("EPS", "ARL") or value("origin") == "LABOR":
+        return entity
+    if entity.type == "SOAT" or SOAT_INSURER.search(plain(entity.name or "")):
+        entity = entity.model_copy(update={"type": "SOAT", "name": _known_insurer(entity.name or "") or entity.name})
+    if not entity.name and (entity.type == "SOAT" or "TRANSITO" in plain(value("attentionCauseText") + " " + value("contingencyText"))):
+        insurer = _known_insurer(page_text())
+        if insurer:
+            return Entity(type="SOAT", name=insurer)
+    return entity
 
 
 def _is_certificate_header(text: str) -> bool:
@@ -213,14 +251,16 @@ def extract(
             fields = result.fields
             _normalize_vision_fields(fields)
             module = detect(headers[index])
-            entity = Entity(**result.entity)
-            if module and not entity.nit:
+            entity = _soat_entity(Entity(**result.entity), fields, lambda: quick_page_text(doc[index]))
+            if module and not entity.nit and entity.type != "SOAT":
                 entity = module.ENTITY
             if module is nueva_eps and "certificateNumber" in fields:
                 # En Nueva EPS el "Nro" es a la vez el número de la incapacidad y el radicado de la EPS
                 fields["entityFilingNumber"] = fields["certificateNumber"].model_copy()
             page = Page(number=index + 1, source="ocr", dpi=image_dpi or page_image_dpi(doc[index]))
-            page_warnings = validate(fields, headers[index], expected_dni, expected_employer_nit)
+            # Un certificado del SOAT lo expide el hospital: no trae número de incapacidad de una EPS
+            page_warnings = validate(fields, headers[index], expected_dni, expected_employer_nit,
+                                     certificate_number_required=entity.type != "SOAT")
             # La cédula comparada con el trabajador seleccionado sí es confiable aunque la imagen sea borrosa
             validated = ("workerDocumentNumber",) if expected_dni and not any(w.startswith("WORKER_MISMATCH") for w in page_warnings) else ()
             page_warnings = _low_resolution(page, fields, keep=validated) + page_warnings

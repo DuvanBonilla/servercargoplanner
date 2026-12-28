@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { ContractPeriod, ContractType, Prisma, Role } from '@prisma/client';
@@ -51,7 +52,6 @@ export interface ContractFilters {
 const ENTITY = 'CONTRACT';
 const ALERT_ROLES: Role[] = [Role.GH, Role.NOMINA, Role.SUPERADMIN];
 const ALLOWED_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
-const ROLE_SITE_FREE = 'SUPERADMIN';
 
 const include = {
   worker: { select: { id: true, name: true, dni: true, status: true, id_site: true, Site: { select: { id: true, name: true } } } },
@@ -91,7 +91,7 @@ export class ContractTrackingService {
   }
 
   private siteScope(viewer: Viewer, id_site?: number) {
-    if (viewer.role === ROLE_SITE_FREE) return id_site;
+    if (hasAllSites(viewer.role)) return id_site;
     return viewer.siteId;
   }
 

@@ -149,12 +149,23 @@ export class RegisterInabilityDto {
   @ApiProperty({
     required: false,
     example: 3,
-    description: 'Issuing EPS (catalog). Required for GENERAL, MATERNITY and PATERNITY. The ARL is taken from the company of the contract',
+    description: 'Issuing EPS (catalog). Required for GENERAL (unless soatInsurer is sent), MATERNITY and PATERNITY. The ARL is taken from the company of the contract',
   })
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'id_eps must be an integer' })
   id_eps?: number;
+
+  @ApiProperty({
+    required: false,
+    example: 'ASEGURADORA EJEMPLO S.A.',
+    description: 'Traffic accident covered by the SOAT: insurance company printed on the certificate. Only for GENERAL; replaces id_eps',
+  })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(200)
+  soatInsurer?: string;
 
   @ApiProperty({ required: false, example: '0012345678', description: 'Certificate number' })
   @IsOptional()

@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { Injectable } from '@nestjs/common';
 import { NotificationType, Prisma, Role } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -31,7 +32,7 @@ export class NotificationService {
 
   /**
    * Lo que ve un usuario: está nombrado en la notificación, o su rol está en ella y
-   * es de su sede (SUPERADMIN: todas las sedes).
+   * es de su sede (SUPERADMIN y Nómina: todas las sedes).
    */
   private audience(viewer: NotificationViewer): Prisma.NotificationWhereInput {
     const role = String(viewer.role) as Role;
@@ -40,7 +41,7 @@ export class NotificationService {
         { userIds: { has: viewer.userId } },
         {
           roles: { has: role },
-          ...(role === Role.SUPERADMIN ? {} : { OR: [{ id_site: viewer.siteId ?? -1 }, { id_site: null }] }),
+          ...(hasAllSites(role) ? {} : { OR: [{ id_site: viewer.siteId ?? -1 }, { id_site: null }] }),
         },
       ],
     };
@@ -69,12 +70,16 @@ export class NotificationService {
     for (const n of notifications) if (n) this.gateway.notify(n);
   }
 
-  /** Usuarios activos de esos roles en la sede, más los nombrados, con su correo (para avisar por e-mail) */
+  /** Usuarios activos de esos roles en la sede (Nómina: de cualquier sede), más los nombrados, con su correo (para avisar por e-mail) */
   async recipients(roles: Role[], id_site: number | null, userIds: number[] = []) {
     return this.prisma.user.findMany({
       where: {
         status: 'ACTIVE',
-        OR: [{ role: { in: roles }, ...(id_site ? { id_site } : {}) }, ...(userIds.length ? [{ id: { in: userIds } }] : [])],
+        OR: [
+          { role: { in: roles.filter((r) => hasAllSites(r)) } },
+          { role: { in: roles.filter((r) => !hasAllSites(r)) }, ...(id_site ? { id_site } : {}) },
+          ...(userIds.length ? [{ id: { in: userIds } }] : []),
+        ],
       },
       select: { id: true, name: true, role: true, email: true },
     });
@@ -169,7 +174,7 @@ export class NotificationService {
     const notification = await this.prisma.notification.findFirst({
       where: {
         id,
-        ...(String(viewer.role) === Role.SUPERADMIN
+        ...(hasAllSites(String(viewer.role))
           ? {}
           : { OR: [{ id_site: viewer.siteId ?? -1 }, { id_site: null }, { userIds: { has: viewer.userId } }] }),
       },

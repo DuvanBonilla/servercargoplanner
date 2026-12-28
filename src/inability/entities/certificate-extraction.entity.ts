@@ -9,7 +9,7 @@ class ExtractedFieldEntity {
 }
 
 class ExtractionEntity {
-  @ApiProperty({ example: 'NUEVA_EPS', description: 'Detected certificate format (NUEVA_EPS, SURA, MUTUALSER, AI_EPS, AI_ARL, UNKNOWN)' })
+  @ApiProperty({ example: 'NUEVA_EPS', description: 'Detected certificate format (NUEVA_EPS, SURA, MUTUALSER, AI_EPS, AI_ARL, AI_SOAT, UNKNOWN)' })
   format: string;
 
   @ApiProperty({ enum: ['text', 'ocr'], example: 'ocr', description: 'text = PDF with text layer, ocr = scanned image' })

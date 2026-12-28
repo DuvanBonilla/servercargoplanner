@@ -15,7 +15,8 @@ class ExtractedField(BaseModel):
 
 
 class Entity(BaseModel):
-    type: Literal["EPS", "ARL", "UNKNOWN"] = "UNKNOWN"
+    # SOAT: aseguradora que cubre un accidente de tránsito (ej. La Previsora)
+    type: Literal["EPS", "ARL", "SOAT", "UNKNOWN"] = "UNKNOWN"
     name: str | None = None
     nit: str | None = None
 
@@ -30,7 +31,7 @@ class AiUsage(BaseModel):
 
 
 class ExtractionResult(BaseModel):
-    format: str = Field(description="Detected certificate format, e.g. NUEVA_EPS, SURA, UNKNOWN")
+    format: str = Field(description="Detected certificate format, e.g. NUEVA_EPS, SURA, AI_SOAT, UNKNOWN")
     source: Literal["text", "ocr"] = Field(description="text = PDF with text layer, ocr = scanned image")
     engine: Literal["local", "openai"] = Field(default="local", description="local = text layer/local OCR, openai = AI vision model")
     page: int | None = Field(default=None, description="Page where the certificate was found")

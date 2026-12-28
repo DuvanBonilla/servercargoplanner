@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { Injectable } from '@nestjs/common';
 import { CauseDisability, Notification, Prisma, TypeDisability } from '@prisma/client';
 import { PrismaService } from 'src/prisma/prisma.service';
@@ -52,7 +53,7 @@ export class InabilityRegistrationService {
       select: { id: true, name: true, dni: true, id_site: true, status: true },
     });
     if (!worker) return { status: 404, message: `Worker with id ${id_worker} not found` } as ServiceError;
-    if (role !== 'SUPERADMIN' && siteId !== undefined && worker.id_site !== siteId) {
+    if (!hasAllSites(role) && siteId !== undefined && worker.id_site !== siteId) {
       return { status: 403, message: 'Not authorized to register inabilities of workers from another site' } as ServiceError;
     }
     return worker;
@@ -95,6 +96,9 @@ export class InabilityRegistrationService {
     const start = toColombianDateOnly(dto.startDate);
     const end = toColombianDateOnly(dto.endDate);
     if (end < start) return { status: 400, message: 'endDate cannot be before startDate' } as ServiceError;
+    if ((dto as { soatInsurer?: string }).soatInsurer && dto.origin !== 'GENERAL') {
+      return { status: 400, message: 'soatInsurer is only allowed for GENERAL origin (traffic accident)' } as ServiceError;
+    }
     const days = inclusiveDays(start, end);
     const warnings: string[] = [];
 
@@ -351,13 +355,7 @@ export class InabilityRegistrationService {
         details: { code: 'DOCUMENT_NOT_CONFIRMED' },
       } as ServiceError;
     }
-    if (calculation.overlaps.length) {
-      return {
-        status: 409,
-        message: 'The dates overlap another inability of the worker',
-        details: { code: 'OVERLAP', overlaps: calculation.overlaps },
-      } as ServiceError;
-    }
+    if (calculation.overlaps.length) return this.overlapError(calculation.overlaps, dto);
     if (!wage) {
       return {
         status: 400,
@@ -380,7 +378,7 @@ export class InabilityRegistrationService {
       .replace(/[̀-ͯ]/g, '')
       .toUpperCase();
     const cause: CauseDisability =
-      dto.origin === 'LABOR' ? 'LABOR' : literal.includes('TRANSITO') ? 'TRANSIT' : 'DISEASE';
+      dto.origin === 'LABOR' ? 'LABOR' : dto.soatInsurer || literal.includes('TRANSITO') ? 'TRANSIT' : 'DISEASE';
 
     // El archivo se copia ANTES del insert: si falla, no se consume un id
     const initialStatus = initialRecoveryStatus(calculation.payment);
@@ -428,6 +426,7 @@ export class InabilityRegistrationService {
             id_company: contract?.id_company ?? null,
             id_eps,
             id_arl,
+            soatInsurer: dto.soatInsurer ?? null,
             contractDays: calculation.contractDays,
             chainDaysBefore: calculation.chain.daysBefore,
             externalChainStart: externalChain?.start ?? null,
@@ -510,9 +509,27 @@ export class InabilityRegistrationService {
     return { value };
   }
 
-  /** EPS del certificado (obligatoria salvo origen laboral). Al editar se admite la que ya tenía aunque esté inactiva */
-  private async resolveEps(dto: { origin: string; id_eps?: number }, currentEpsId?: number | null): Promise<number | null | ServiceError> {
+  /** Fechas que se cruzan: si son las mismas, la incapacidad ya está en el sistema */
+  private overlapError(overlaps: { id: number; startDate: string; endDate: string }[], dto: { startDate: string; endDate: string }): ServiceError {
+    const same = overlaps.find((o) => o.startDate === dto.startDate && o.endDate === dto.endDate);
+    return same
+      ? {
+          status: 409,
+          message: `This inability is already registered (inability ${same.id}): same worker and dates`,
+          details: { code: 'ALREADY_REGISTERED', inabilityId: same.id, overlaps },
+        }
+      : {
+          status: 409,
+          message: `The dates overlap inability ${overlaps[0].id} of the worker`,
+          details: { code: 'OVERLAP', overlaps },
+        };
+  }
+
+  /** EPS del certificado (obligatoria salvo origen laboral o SOAT). Al editar se admite la que ya tenía aunque esté inactiva */
+  private async resolveEps(dto: { origin: string; id_eps?: number; soatInsurer?: string }, currentEpsId?: number | null): Promise<number | null | ServiceError> {
     if (dto.origin === 'LABOR' && !dto.id_eps) return null;
+    // Accidente de tránsito por SOAT: la entidad del certificado es la aseguradora, no una EPS
+    if (dto.soatInsurer) return null;
     if (!dto.id_eps) return { status: 400, message: 'id_eps is required for this origin' };
     const eps = await this.prisma.eps.findUnique({ where: { id: dto.id_eps } });
     if (!eps) return { status: 404, message: `EPS with id ${dto.id_eps} not found` };
@@ -533,7 +550,7 @@ export class InabilityRegistrationService {
         _count: { select: { extensions: true, followUps: { where: { type: { not: 'DATA_CHANGE' } } } } },
       },
     });
-    if (!current || (role !== 'SUPERADMIN' && siteId !== undefined && current.worker.id_site !== siteId)) {
+    if (!current || (!hasAllSites(role) && siteId !== undefined && current.worker.id_site !== siteId)) {
       return { status: 404, message: `Inability with id ${id} not found` } as ServiceError;
     }
 
@@ -543,13 +560,7 @@ export class InabilityRegistrationService {
     const { _internal, ...calculation } = result;
     const { start, end, contract, extensionOf, externalChain, wage } = _internal;
 
-    if (calculation.overlaps.length) {
-      return {
-        status: 409,
-        message: `The dates overlap inability ${calculation.overlaps[0].id} of the worker`,
-        details: { code: 'OVERLAP', overlaps: calculation.overlaps },
-      } as ServiceError;
-    }
+    if (calculation.overlaps.length) return this.overlapError(calculation.overlaps, dto);
     if (!wage) {
       return {
         status: 400,
@@ -576,7 +587,7 @@ export class InabilityRegistrationService {
     if (id_eps !== null && typeof id_eps === 'object') return id_eps;
     const id_arl = dto.origin === 'LABOR' ? (contract?.company?.arl?.id ?? null) : null;
     const cause: CauseDisability =
-      dto.origin === 'LABOR' ? 'LABOR' : current.cause === 'TRANSIT' ? 'TRANSIT' : 'DISEASE';
+      dto.origin === 'LABOR' ? 'LABOR' : dto.soatInsurer || current.cause === 'TRANSIT' ? 'TRANSIT' : 'DISEASE';
 
     const data = {
       dateDisableStart: start,
@@ -602,6 +613,7 @@ export class InabilityRegistrationService {
       id_company: contract?.id_company ?? null,
       id_eps,
       id_arl,
+      soatInsurer: dto.soatInsurer ?? null,
       contractDays: calculation.contractDays,
       chainDaysBefore: calculation.chain.daysBefore,
       externalChainStart: externalChain?.start ?? null,
@@ -704,7 +716,7 @@ export class InabilityRegistrationService {
   /** Validaciones bajo bloqueo de tabla: superposición y certificado duplicado */
   private async findConflict(
     tx: Prisma.TransactionClient,
-    dto: { id_worker: number; certificateNumber?: string },
+    dto: { id_worker: number; certificateNumber?: string; soatInsurer?: string },
     start: Date,
     end: Date,
     id_eps: number | null,
@@ -714,18 +726,22 @@ export class InabilityRegistrationService {
     const notSelf = excludeId ? { id: { not: excludeId } } : {};
     const overlap = await tx.inability.findFirst({
       where: { id_worker: dto.id_worker, dateDisableStart: { lte: end }, dateDisableEnd: { gte: start }, ...notSelf },
-      select: { id: true },
+      select: { id: true, dateDisableStart: true, dateDisableEnd: true },
     });
     if (overlap) {
-      return {
-        status: 409,
-        message: `The dates overlap inability ${overlap.id} of the worker`,
-        details: { code: 'OVERLAP' },
-      };
+      return this.overlapError(
+        [{ id: overlap.id, startDate: formatColombianISODate(overlap.dateDisableStart), endDate: formatColombianISODate(overlap.dateDisableEnd) }],
+        { startDate: formatColombianISODate(start), endDate: formatColombianISODate(end) },
+      );
     }
-    if (dto.certificateNumber && (id_eps || id_arl)) {
+    if (dto.certificateNumber && (id_eps || id_arl || dto.soatInsurer)) {
+      const issuer = id_eps
+        ? { id_eps }
+        : id_arl
+          ? { id_arl }
+          : { soatInsurer: { equals: dto.soatInsurer, mode: 'insensitive' as const } };
       const duplicate = await tx.inability.findFirst({
-        where: { certificateNumber: dto.certificateNumber, ...(id_eps ? { id_eps } : { id_arl }), ...notSelf },
+        where: { certificateNumber: dto.certificateNumber, ...issuer, ...notSelf },
         select: { id: true },
       });
       if (duplicate) {
@@ -745,7 +761,7 @@ export class InabilityRegistrationService {
       where: { id },
       select: { documentPath: true, documentName: true, worker: { select: { id_site: true } } },
     });
-    if (!inability || (role !== 'SUPERADMIN' && siteId !== undefined && inability.worker.id_site !== siteId)) {
+    if (!inability || (!hasAllSites(role) && siteId !== undefined && inability.worker.id_site !== siteId)) {
       return { status: 404, message: `Inability with id ${id} not found` } as ServiceError;
     }
     const buffer = inability.documentPath ? await this.storage.read(inability.documentPath) : null;

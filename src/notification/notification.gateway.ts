@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { JwtService } from '@nestjs/jwt';
 import {
   OnGatewayConnection,
@@ -66,7 +67,7 @@ export class NotificationGateway implements OnGatewayConnection {
       return;
     }
 
-    // Igual que audience(): nombrado, su rol sin sede (o SUPERADMIN, que ve todas) y su rol en su sede
+    // Igual que audience(): nombrado, su rol sin sede (o SUPERADMIN y Nómina, que ven todas) y su rol en su sede
     const rooms = [userRoom(user.id), roleRoom(user.role)];
     if (user.id_site) rooms.push(roleSiteRoom(user.role, user.id_site));
     void client.join(rooms);
@@ -84,7 +85,7 @@ export class NotificationGateway implements OnGatewayConnection {
     if (!this.server) return;
     const rooms = new Set<string>();
     for (const role of notification.roles) {
-      if (role === Role.SUPERADMIN || notification.id_site == null)
+      if (hasAllSites(role) || notification.id_site == null)
         rooms.add(roleRoom(role));
       else rooms.add(roleSiteRoom(role, notification.id_site));
     }

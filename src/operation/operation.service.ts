@@ -16,6 +16,7 @@ import { WorkerService } from 'src/worker/worker.service';
 import { RemoveWorkerFromOperationService } from '../operation-worker/service/remove-worker-from-operation/remove-worker-from-operation.service';
 import { ModuleRef } from '@nestjs/core';
 import { getWeekNumber, getStartOfWeek, toLocalDate, isHoliday } from 'src/common/utils/dateType';
+import { isYearEndReceptionAllowed } from 'src/common/utils/year-end-reception.utils';
 import { OperationNotFoundException } from './exceptions/operation-not-found.exception';
 import { TokenGenerationFailedException } from './exceptions/token-generation-failed.exception';
 import {
@@ -2305,6 +2306,18 @@ export class OperationService {
   }
 
   /**
+   * Excepción de fin de año, solo para RECEPTION: las operaciones del 24 y 31 de
+   * diciembre se pueden crear/editar/completar/eliminar hasta el siguiente día hábil
+   * (ver year-end-reception.utils). No depende de las configuraciones de semanas/horas.
+   */
+  private isYearEndExceptionOpen(dateStart: string | Date): boolean {
+    return isYearEndReceptionAllowed(
+      toLocalDate(dateStart),
+      toLocalDate(getColombianToday()),
+    );
+  }
+
+  /**
    * Restricción por SEMANAS_COMPLETAR_OPERACIONES: solo aplica al SUPERVISOR y gobierna
    * el alcance hacia atrás para CREAR/EDITAR una operación (iniciar, completar y eliminar
    * no se ven afectados por esta configuración). Si está ACTIVE, su "value" indica cuántas
@@ -2317,8 +2330,10 @@ export class OperationService {
     isSupervisor: boolean,
     dateStart?: string | Date | null,
     dateEnd?: string | Date | null,
+    isReception = false,
   ): Promise<{ message: string; status: number } | null> {
     if (!isSupervisor || !dateStart) return null;
+    if (isReception && this.isYearEndExceptionOpen(dateStart)) return null;
 
     const semanasConfig = await this.configurationService.findOneByName(
       'SEMANAS_COMPLETAR_OPERACIONES',
@@ -2467,8 +2482,10 @@ export class OperationService {
     dateStart?: string | Date | null,
     timeStrat?: string | null,
     dateEnd?: string | Date | null,
+    isReception = false,
   ): Promise<{ message: string; status: number } | null> {
     if (!isSupervisor || !dateStart) return null;
+    if (isReception && this.isYearEndExceptionOpen(dateStart)) return null;
 
     const horasConfig = await this.configurationService.findOneByName(
       'HORAS_REGISTRO_OPERACIONES',
@@ -2571,6 +2588,8 @@ export class OperationService {
       const weeksLimitError = await this.validateWeeksLimitForEdit(
         user?.role === Role.SUPERVISOR || user?.role === Role.RECEPTION,
         createOperationDto.dateStart,
+        undefined,
+        user?.role === Role.RECEPTION,
       );
       if (weeksLimitError) return weeksLimitError;
 
@@ -2839,6 +2858,7 @@ export class OperationService {
     id_subsite?: number,
     id_site?: number,
     isSupervisor?: boolean,
+    isReception = false,
   ) {
     try {
       // --- PATCH: Actualizar status de ClientProgramming si cambia y site == 1 ---
@@ -2934,6 +2954,7 @@ export class OperationService {
           effectiveDateStart,
           effectiveTimeStrat,
           effectiveDateEnd,
+          isReception,
         );
         if (hoursLimitError) return hoursLimitError;
       } else if (
@@ -2944,6 +2965,7 @@ export class OperationService {
           !!isSupervisor,
           effectiveDateStart,
           effectiveDateEnd,
+          isReception,
         );
         if (weeksLimitError) return weeksLimitError;
       }
@@ -3580,6 +3602,7 @@ async remove(
   userId?: number,
   confirmDelete = false,
   isSupervisor?: boolean,
+  isReception = false,
 ) {
   try {
     const validateOperation = await this.findOne(id);
@@ -3595,6 +3618,7 @@ async remove(
       validateOperation.dateStart,
       validateOperation.timeStrat,
       validateOperation.dateEnd,
+      isReception,
     );
     if (hoursLimitError) return hoursLimitError;
 
@@ -3694,6 +3718,7 @@ async removeMultipleGroups(
   userId?: number,
   confirmDelete = false,
   isSupervisor?: boolean,
+  isReception = false,
 ) {
   try {
     const results = {
@@ -3722,6 +3747,7 @@ async removeMultipleGroups(
           userId,
            confirmDelete,
           isSupervisor,
+          isReception,
         );
 
         if (

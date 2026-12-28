@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { Injectable } from '@nestjs/common';
 import { Notification, Prisma, ReceptionChannel, ReceptionStatus, Role } from '@prisma/client';
 import { createHash } from 'crypto';
@@ -46,7 +47,7 @@ export class InabilityReceptionService {
   ) {}
 
   private siteWhere(viewer: ReceptionViewer) {
-    return viewer.role === Role.SUPERADMIN ? {} : { id_site: viewer.siteId ?? -1 };
+    return hasAllSites(viewer.role) ? {} : { id_site: viewer.siteId ?? -1 };
   }
 
   /** Quién vio el aviso (Nómina, Administrador) y cuándo */
@@ -104,7 +105,7 @@ export class InabilityReceptionService {
         message: `Worker status is ${worker.status}: inabilities can only be received for active workers`,
       } as ServiceError;
     }
-    if (viewer.role !== Role.SUPERADMIN && worker.id_site !== viewer.siteId) {
+    if (!hasAllSites(viewer.role) && worker.id_site !== viewer.siteId) {
       return { status: 403, message: 'Not authorized to receive inabilities of workers from another site' } as ServiceError;
     }
     if (!this.storage.isAllowedType(file.mimetype)) {

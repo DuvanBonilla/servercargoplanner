@@ -548,6 +548,8 @@ model Inability {
   eps                 Eps?             @relation(fields: [id_eps], references: [id], onDelete: Restrict)
   id_arl              Int?
   arl                 Arl?             @relation(fields: [id_arl], references: [id], onDelete: Restrict)
+  /// Accidente de tránsito atendido por el SOAT: aseguradora del certificado (sin EPS que expide)
+  soatInsurer         String?
   /// Días de contrato cumplidos al inicio (regla de los 28 días)
   contractDays        Int?
   /// Días acumulados de la cadena de prórrogas antes de esta incapacidad

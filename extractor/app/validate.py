@@ -25,7 +25,8 @@ def _lower(fields: dict[str, ExtractedField], key: str) -> None:
         fields[key].confidence = "low"
 
 
-def validate(fields: dict[str, ExtractedField], page_text: str, expected_dni: str | None, expected_employer_nit: str | None) -> list[str]:
+def validate(fields: dict[str, ExtractedField], page_text: str, expected_dni: str | None, expected_employer_nit: str | None,
+             certificate_number_required: bool = True) -> list[str]:
     warnings: list[str] = []
 
     # Trabajador: el certificado debe ser del trabajador seleccionado en CargoPlanner
@@ -86,6 +87,8 @@ def validate(fields: dict[str, ExtractedField], page_text: str, expected_dni: st
         warnings.append("DIAGNOSIS_MISSING: principal diagnosis (CIE-10) could not be read")
 
     required = ["certificateNumber", "workerDocumentNumber", "startDate", "endDate", "diagnosisPrincipal", "origin"]
+    if not certificate_number_required:
+        required.remove("certificateNumber")
     missing = [k for k in required if not _get(fields, k)]
     if missing:
         warnings.append("FIELDS_MISSING: " + ", ".join(missing))

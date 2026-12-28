@@ -59,9 +59,9 @@ SCHEMA = {
     "required": ["isCertificate", "entityType", "entityName", "entityNit", *FIELD_KEYS, "uncertainFields"],
     "properties": {
         "isCertificate": {"type": "boolean", "description": "true if the page is an inability/leave certificate (not a medical history or other support)"},
-        "entityType": {"type": "string", "enum": ["EPS", "ARL", "UNKNOWN"]},
-        "entityName": _nullable("string", description="EPS/ARL responsible for the inability, as printed. In clinic/IPS formats (header with the clinic name) it is the value of 'Entidad Promotora de Salud (EPS)' / 'Entidad Adaptada' / ARL, never the clinic"),
-        "entityNit": _nullable("string", description="NIT of that EPS/ARL with check digit if printed, e.g. 900156264-2; null if only the clinic NIT is printed"),
+        "entityType": {"type": "string", "enum": ["EPS", "ARL", "SOAT", "UNKNOWN"], "description": "SOAT when the inability comes from a traffic accident covered by an insurance company ('Tipo afiliación: SOAT', or 'Entidad' is an insurer such as La Previsora, Seguros del Estado, Mundial de Seguros). A traffic accident whose printed entity is an EPS is EPS"},
+        "entityName": _nullable("string", description="EPS, ARL or SOAT insurance company responsible for the inability, as printed. In clinic/IPS formats (header with the clinic name) it is the value of 'Entidad Promotora de Salud (EPS)' / 'Entidad Adaptada' / 'Entidad' / ARL (e.g. 'Entidad: LA PREVISORA SA COMPAÑIA DE SEGUROS'), never the clinic"),
+        "entityNit": _nullable("string", description="NIT of that EPS/ARL/insurer with check digit if printed, e.g. 900156264-2; null if only the clinic NIT is printed"),
         "certificateNumber": _nullable("string", description="Inability number of the entity (digits only). Nueva EPS: 'Nro' (on the same row as the first 'No. de') or 'Nro. Incapacidad EPS'; Sura: 'Nro. 0 - NNNN' -> NNNN; Mutualser: 'No. Incapacidad'"),
         "authorizationNumber": _nullable("string", description="Authorization number, digits only. Nueva EPS: the FIRST 'No. de' (top row, next to 'Nro') or 'No. de Aut Servicio'. Never the number next to 'Oficina'"),
         "entityFilingNumber": _nullable("string", description="Filing (radicado) number only when it is printed as a separate field from the certificate number; otherwise null. Never the number next to 'Oficina'"),
@@ -117,7 +117,7 @@ SCHEMA = {
 
 INSTRUCTIONS = (
     "You read Colombian inability certificates (certificados de incapacidad o licencia) issued by EPS or ARL "
-    "(Nueva EPS, Sura, Mutualser, ARL...). Extract ONLY what is printed on the image; never infer or complete values "
+    "(Nueva EPS, Sura, Mutualser, ARL...) or by clinics and hospitals, including traffic accidents covered by the SOAT insurer. Extract ONLY what is printed on the image; never infer or complete values "
     "that are not visible (for example, do not compute a start date from the number of days). Use null when a field "
     "is not present or not legible. Normalize dates to YYYY-MM-DD and numbers to digits only. Ignore stamps, "
     "handwritten notes and watermarks. If any character of a value is blurry or ambiguous, still give your best "

@@ -44,8 +44,14 @@ export class SiteController {
 
   @Get()
   @Roles(Role.SUPERADMIN, Role.ADMIN, Role.GH, Role.SUPERVISOR, Role.PROGRAMMER, Role.RECEPTION, Role.NOMINA)
-  async findAll(@CurrentUser('siteId') siteId: number, @CurrentUser('isSuperAdmin') isSuperAdmin: boolean) {
-    const response = await this.siteService.findAll(!isSuperAdmin ? siteId : undefined);
+  async findAll(
+    @CurrentUser('siteId') siteId: number,
+    @CurrentUser('isSuperAdmin') isSuperAdmin: boolean,
+    @CurrentUser('role') role: string,
+  ) {
+    // Nómina maneja toda la empresa: ve todas las sedes para poder cambiar entre ellas
+    const allSites = isSuperAdmin || role === Role.NOMINA;
+    const response = await this.siteService.findAll(allSites ? undefined : siteId);
     if (response['status'] === 404) {
       return { status: 404, message: 'No sites found' };
     }

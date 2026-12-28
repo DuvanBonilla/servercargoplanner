@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { MedicalAttentionCloseReason, MedicalAttentionProcessType, Notification, Prisma, Role } from '@prisma/client';
@@ -75,7 +76,7 @@ export class MedicalAttentionService {
   ) {}
 
   private siteWhere(viewer: Viewer) {
-    return viewer.role === Role.SUPERADMIN ? {} : { id_site: viewer.siteId ?? -1 };
+    return hasAllSites(viewer.role) ? {} : { id_site: viewer.siteId ?? -1 };
   }
 
   private days(reportDate: Date, closedAt: Date | null) {
@@ -115,7 +116,7 @@ export class MedicalAttentionService {
   async supervisors(id_worker: number, viewer: Viewer) {
     const worker = await this.prisma.worker.findUnique({ where: { id: id_worker }, select: { id_site: true } });
     if (!worker) return { status: 404, message: `Worker with id ${id_worker} not found` } as ServiceError;
-    if (viewer.role !== Role.SUPERADMIN && worker.id_site !== viewer.siteId) {
+    if (!hasAllSites(viewer.role) && worker.id_site !== viewer.siteId) {
       return { status: 403, message: 'Not authorized to report workers from another site' } as ServiceError;
     }
     return this.prisma.user.findMany({
@@ -131,7 +132,7 @@ export class MedicalAttentionService {
       select: { id: true, name: true, dni: true, status: true, id_site: true, jobArea: { select: { name: true } } },
     });
     if (!worker) return { status: 404, message: `Worker with id ${dto.id_worker} not found` } as ServiceError;
-    if (viewer.role !== Role.SUPERADMIN && worker.id_site !== viewer.siteId) {
+    if (!hasAllSites(viewer.role) && worker.id_site !== viewer.siteId) {
       return { status: 403, message: 'Not authorized to report workers from another site' } as ServiceError;
     }
 

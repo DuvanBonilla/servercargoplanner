@@ -1235,6 +1235,7 @@ PATCH /operation/17702/vessel
     @CurrentUser('siteId') siteId: number,
     @CurrentUser('subsiteId') subsiteId: number,
     @CurrentUser('isSupervisor') isSupervisor: boolean,
+    @CurrentUser('role') role: Role,
   ) {
     const response = await this.operationService.update(
       id,
@@ -1242,6 +1243,7 @@ PATCH /operation/17702/vessel
       subsiteId,
       siteId,
       isSupervisor,
+      role === Role.RECEPTION,
     );
     if (response && response['status'] === 404) {
       throw new NotFoundException(response['message']);
@@ -1272,6 +1274,7 @@ async remove(
   @CurrentUser('isAdmin') isAdmin: number,
   @CurrentUser('siteId') siteId: number,
   @CurrentUser('subsiteId') subsiteId: number,
+  @CurrentUser('role') role: Role,
   @Query('confirmDelete') confirmDelete?: string,
 ) {
   if (!id_group) {
@@ -1288,6 +1291,7 @@ async remove(
     userId,
     confirmDelete === 'true',
     !!isSupervisor,
+    role === Role.RECEPTION,
   );
 
   if (response['status'] === 404) {
@@ -1343,6 +1347,7 @@ async removeMultipleGroups(
   @CurrentUser('isAdmin') isAdmin: number,
   @CurrentUser('siteId') siteId: number,
   @CurrentUser('subsiteId') subsiteId: number,
+  @CurrentUser('role') role: Role,
   @Query('confirmDelete') confirmDelete?: string,
 ) {
   if (!id_groups || !Array.isArray(id_groups) || id_groups.length === 0) {
@@ -1359,6 +1364,7 @@ async removeMultipleGroups(
     userId,
     confirmDelete === 'true',
     !!isSupervisor,
+    role === Role.RECEPTION,
   );
 
   if (response['status'] === 404) {

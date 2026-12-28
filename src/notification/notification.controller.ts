@@ -40,7 +40,7 @@ export class NotificationController {
   @ApiOperation({
     summary: 'List my notifications',
     description:
-      'Notifications for the role of the current user in their site (SUPERADMIN: all sites), most recent first, with their read state. ' +
+      'Notifications for the role of the current user in their site (SUPERADMIN and NOMINA: all sites), most recent first, with their read state. ' +
       'Notifications are kept: reading one only marks it as read. Any authenticated role.',
   })
   @ApiQuery({ name: 'unreadOnly', required: false, example: false })

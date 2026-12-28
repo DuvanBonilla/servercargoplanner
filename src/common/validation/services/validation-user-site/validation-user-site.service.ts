@@ -12,13 +12,13 @@ export class ValidationUserSiteService {
    */
   async validateUserSite(userId: number, siteId: number): Promise<boolean> {
     try {
-      // Para superadmin, siempre permitir acceso a cualquier site
+      // Superadmin y Nómina (maneja toda la empresa) pueden entrar a cualquier site activo
       const user = await this.prisma.user.findUnique({
         where: { id: userId },
         select: { role: true },
       });
 
-      if (user?.role === 'SUPERADMIN') {
+      if (user?.role === 'SUPERADMIN' || user?.role === 'NOMINA') {
         // Verificar que el site existe
         const siteExists = await this.prisma.site.findUnique({
           where: { id: siteId, status: 'ACTIVE' },
@@ -78,7 +78,7 @@ export class ValidationUserSiteService {
       }
 
       // Para supervisores ó programadores, verificar que la subsede esté entre las asignadas.
-      // Recepción y Nómina pueden elegir cualquier subsede de su sede (o todas).
+      // Recepción puede elegir cualquier subsede de su sede (o todas) y Nómina, de cualquier sede.
       if (user?.role === 'SUPERVISOR' || user?.role === 'PROGRAMMER') {
         const membership = await this.prisma.userSubSite.findUnique({
           where: { id_user_id_subsite: { id_user: userId, id_subsite: subsiteId } },

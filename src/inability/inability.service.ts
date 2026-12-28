@@ -1,3 +1,4 @@
+import { hasAllSites } from 'src/common/utils/site-scope.utils';
 import { Injectable } from '@nestjs/common';
 import { CreateInabilityDto } from './dto/create-inability.dto';
 import { UpdateInabilityDto } from './dto/update-inability.dto';
@@ -70,9 +71,17 @@ export class InabilityService {
    * a partir de TODAS las incapacidades del trabajador para no depender de
    * si la que se acaba de crear/actualizar/eliminar era o no la vigente.
    * Si no hay ninguna vigente, limpia esas fechas (null) y cae a PERMISSION
-   * o AVALIABLE según corresponda.
+   * o AVALIABLE según corresponda (si estaba ASSIGNED, sigue ASSIGNED).
+   * Un trabajador retirado (DEACTIVATED) no cambia: se le registran incapacidades
+   * históricas sin reactivarlo.
    */
   async syncWorkerDisableState(workerId: number) {
+    const worker = await this.prisma.worker.findUnique({
+      where: { id: workerId },
+      select: { status: true },
+    });
+    if (worker?.status === 'DEACTIVATED') return;
+
     const allInabilities = await this.prisma.inability.findMany({
       where: { id_worker: workerId },
     });
@@ -99,11 +108,15 @@ export class InabilityService {
       isPermissionActive(p),
     );
 
+    // Asignado a una operación: una incapacidad que no está vigente no lo libera.
+    // Con gestión de atención médica abierta sigue sin poder asignarse
+    const idleStatus =
+      worker?.status === 'ASSIGNED' ? 'ASSIGNED' : await idleWorkerStatus(this.prisma, workerId);
+
     return this.prisma.worker.update({
       where: { id: workerId },
       data: {
-        // Con gestión de atención médica abierta sigue sin poder asignarse
-        status: hasActivePermissions ? 'PERMISSION' : await idleWorkerStatus(this.prisma, workerId),
+        status: hasActivePermissions ? 'PERMISSION' : idleStatus,
         dateDisableStart: null,
         dateDisableEnd: null,
       },
@@ -205,7 +218,7 @@ export class InabilityService {
       if (validation && 'status' in validation && validation.status === 404) {
         return validation;
       }
-      if (userRole !== 'SUPERADMIN' && id_site !== undefined) {
+      if (!hasAllSites(userRole) && id_site !== undefined) {
         const workerValidation = validation?.existingWorkers?.[0];
         if (workerValidation && workerValidation.id_site !== id_site) {
           return {
@@ -295,8 +308,8 @@ export class InabilityService {
         return { status: 404, message: `Inability with id ${id} not found` };
       }
       
-      // Validar que la incapacidad pertenece a esta site (solo para no-SUPERADMIN)
-      if (userRole !== 'SUPERADMIN' && id_site !== undefined && response.worker.id_site !== id_site) {
+      // Validar que la incapacidad pertenece a esta site (salvo roles con todas las sedes)
+      if (!hasAllSites(userRole) && id_site !== undefined && response.worker.id_site !== id_site) {
         return { status: 404, message: `Inability with id ${id} not found in site ${id_site}` };
       }
       

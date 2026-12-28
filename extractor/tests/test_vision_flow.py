@@ -6,6 +6,7 @@ que se reporta el consumo y que se aplican las validaciones.
 from datetime import datetime, timedelta
 
 import pymupdf
+import pytest
 
 from app import extract as extract_module
 from app import vision
@@ -94,3 +95,45 @@ def test_ai_without_credits_falls_back_to_local(monkeypatch):
     result = extract_module.extract(data, "cert.pdf")
     assert result.engine == "local"
     assert any(w.startswith("AI_NO_CREDITS") for w in result.warnings)
+
+
+@pytest.mark.parametrize("entity_type, origin, expected", [
+    ("SOAT", "GENERAL", "SOAT"),
+    ("UNKNOWN", "GENERAL", "SOAT"),  # el modelo leyó la aseguradora pero no la clasificó
+    ("UNKNOWN", "LABOR", "UNKNOWN"),
+])
+def test_soat_insurer_is_identified(monkeypatch, entity_type, origin, expected):
+    data = _pdf(["HOSPITAL DE PRUEBA INCAPACIDAD"])
+    fields = _fields(TODAY - timedelta(days=5), TODAY - timedelta(days=3), 3)
+    fields["origin"].value = origin
+    del fields["certificateNumber"]  # el hospital no imprime número de incapacidad de EPS
+    usage = {"provider": "openai", "model": "gpt-6-luna", "inputTokens": 1, "outputTokens": 1, "totalTokens": 2, "costUsd": 0.0}
+
+    monkeypatch.setattr(vision, "enabled", lambda: True)
+    monkeypatch.setattr(vision, "read_certificate", lambda page, model=None: vision.VisionResult(
+        is_certificate=True, entity={"type": entity_type, "name": "LA PREVISORA SA COMPAÑIA DE SEGUROS", "nit": None},
+        fields=fields, usage=usage))
+    result = extract_module.extract(data, "soat.pdf", expected_dni="1000000001")
+    assert result.entity.type == expected
+    if expected == "SOAT":
+        assert result.entity.name == "La Previsora S.A. Compañía de Seguros"
+        assert result.format == "AI_SOAT"
+        assert not result.warnings  # no reclama el número de certificado
+
+
+@pytest.mark.parametrize("entity_type, cause, expected", [
+    ("UNKNOWN", "Accidente de tránsito", "SOAT"),
+    ("EPS", "Accidente de tránsito", "EPS"),
+    ("UNKNOWN", "Enfermedad general", "UNKNOWN"),
+])
+def test_insurer_missed_by_ai_is_found_with_local_ocr(monkeypatch, entity_type, cause, expected):
+    data = _pdf(["HOSPITAL DE PRUEBA INCAPACIDAD\nEntidad: LA PREVISORA SA COMPANIA DE SEGUROS"])
+    fields = _fields(TODAY - timedelta(days=5), TODAY - timedelta(days=3), 3)
+    fields["attentionCauseText"] = ExtractedField(value=cause, confidence="medium")
+    usage = {"provider": "openai", "model": "gpt-6-luna", "inputTokens": 1, "outputTokens": 1, "totalTokens": 2, "costUsd": 0.0}
+    monkeypatch.setattr(vision, "enabled", lambda: True)
+    monkeypatch.setattr(vision, "read_certificate", lambda page, model=None: vision.VisionResult(
+        is_certificate=True, entity={"type": entity_type, "name": None, "nit": None}, fields=fields, usage=usage))
+    entity = extract_module.extract(data, "soat.pdf").entity
+    assert entity.type == expected
+    assert entity.name == ("La Previsora S.A. Compañía de Seguros" if expected == "SOAT" else None)
