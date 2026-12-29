@@ -755,6 +755,21 @@ model Cie10 {
   updateAt    DateTime @default(now()) @updatedAt
 }
 
+/// Catálogo de buques que han arribado a Colombia (movimiento de naves de DIMAR)
+model Vessel {
+  /// Número OMI, o matrícula cuando la nave no tiene OMI
+  omi        String   @id @db.VarChar(30)
+  /// Nombre más reciente: un buque puede cambiar de nombre y conservar el OMI
+  name       String
+  /// Nombre en minúsculas, sin tildes ni signos, para buscar
+  searchText String
+  vesselType String?
+  flag       String?
+  /// Última fecha estimada de arribo a Colombia
+  lastEta    DateTime @db.Date
+  updateAt   DateTime @default(now()) @updatedAt
+}
+
 model Permission {
   id               Int      @id @default(autoincrement())
   dateDisableStart DateTime @db.Date

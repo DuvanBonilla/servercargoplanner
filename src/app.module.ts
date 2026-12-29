@@ -51,6 +51,7 @@ import { WorkerContractModule } from './worker-contract/worker-contract.module';
 import { MinimumWageModule } from './minimum-wage/minimum-wage.module';
 import { TransportAllowanceModule } from './transport-allowance/transport-allowance.module';
 import { Cie10Module } from './cie10/cie10.module';
+import { VesselModule } from './vessel/vessel.module';
 import { NotificationModule } from './notification/notification.module';
 import { MedicalAttentionModule } from './medical-attention/medical-attention.module';
 import { AiUsageModule } from './ai-usage/ai-usage.module';
@@ -102,6 +103,7 @@ import { AppLogModule } from './app-log/app-log.module';
     MinimumWageModule,
     TransportAllowanceModule,
     Cie10Module,
+    VesselModule,
     NotificationModule,
     MedicalAttentionModule,
     AiUsageModule,
