@@ -780,7 +780,7 @@ export class BillService {
       totalPaysheet = paysheetResult.groupResults[0].payroll.totalAmount;
     } else {
       const amount = group.amount || amountDb || 0;
-      totalPaysheet = amount * paysheetTariff * this.payUnitsToSettle(matchingGroupSummary, group);
+      totalPaysheet = amount * paysheetTariff;
     }
 
     return { totalFacturation, totalPaysheet };
@@ -809,22 +809,9 @@ export class BillService {
     // console.log('=================================');
 
     return {
-      totalPaysheet:
-        amount * paysheetTariff * this.payUnitsToSettle(matchingGroupSummary, group),
+      totalPaysheet: amount * paysheetTariff,
       totalFacturation: amount * facturationTariff,
     };
-  }
-
-  /**
-   * Con "Liquidar pago" = SÍ, la nómina por cantidad se multiplica por las unidades de pago de
-   * los trabajadores (la suma de sus "Pago"). El total de facturación NO cambia: es cantidad ×
-   * tarifa y se reparte entre los trabajadores según su "Pago" (calculateTotalWorker), como en
-   * HORAS. Sin "Liquidar pago", o sin pagos indicados, no cambia nada (1).
-   */
-  private payUnitsToSettle(matchingGroupSummary: any, group: { pays?: any[] }): number {
-    if (matchingGroupSummary?.tariffDetails?.settle_payment !== 'YES') return 1;
-    if (!Array.isArray(group?.pays) || group.pays.length === 0) return 1;
-    return group.pays.reduce((sum, pay) => sum + (Number(pay.pay) || 1), 0);
   }
 
   // Obtener DTO de grupo
