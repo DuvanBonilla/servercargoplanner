@@ -1219,6 +1219,7 @@ PATCH /operation/17702/vessel
   })
   @ApiParam({ name: 'id', description: 'ID de la operación', type: 'number' })
   @ApiResponse({ status: 200, description: 'Embarcación actualizada exitosamente' })
+  @ApiResponse({ status: 400, description: 'The vessel is not in the catalog (GET /vessels)' })
   @ApiResponse({ status: 404, description: 'Operación no encontrada' })
   async updateVessel(
     @Param('id', ParseIntPipe) id: number,

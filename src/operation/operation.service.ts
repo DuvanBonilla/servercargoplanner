@@ -29,6 +29,7 @@ import {
 import { OperationTokenService } from './services/operation-token.service';
 import { OperationEmailService } from './services/operation-email.service';
 import { ConfigurationService } from 'src/configuration/configuration.service';
+import { VesselService } from 'src/vessel/vessel.service';
 import { ValidationUserSiteService } from 'src/common/validation/services/validation-user-site/validation-user-site.service';
 // ... otras importaciones
 /**
@@ -52,6 +53,7 @@ export class OperationService {
     private operationEmailService: OperationEmailService,
     private configurationService: ConfigurationService,
     private validationUserSite: ValidationUserSiteService,
+    private vesselService: VesselService,
     // private billService: BillService,
   ) { }
   /**
@@ -2600,6 +2602,11 @@ export class OperationService {
         return { message: 'User ID is required', status: 400 };
       }
 
+      // El buque es opcional, pero si llega debe ser uno del catálogo
+      const vessel = await this.vesselService.resolveName(createOperationDto.motorShip ?? '');
+      if ('status' in vessel) return vessel;
+      createOperationDto.motorShip = vessel.name;
+
       // console.log('[OperationService] ==> Extrayendo trabajadores e IDs');
       // Extraer y validar IDs de trabajadores
       const { workerIds = [], groups = [] } = createOperationDto;
@@ -2826,16 +2833,19 @@ export class OperationService {
   async updateVessel(id: number, motorShip: string) {
     const existingOperation = await this.prisma.operation.findUnique({
       where: { id },
-      select: { id: true },
+      select: { id: true, motorShip: true },
     });
 
     if (!existingOperation) {
       throw new OperationNotFoundException(id);
     }
 
+    const vessel = await this.vesselService.resolveName(motorShip, existingOperation.motorShip);
+    if ('status' in vessel) throw new BadRequestException(vessel.message);
+
     const updatedOperation = await this.prisma.operation.update({
       where: { id },
-      data: { motorShip },
+      data: { motorShip: vessel.name },
       select: { id: true, motorShip: true },
     });
 
@@ -2865,8 +2875,15 @@ export class OperationService {
       // Obtener la operación actual antes de actualizar
       const currentOp = await this.prisma.operation.findUnique({
         where: { id },
-        select: { id_clientProgramming: true, id_site: true },
+        select: { id_clientProgramming: true, id_site: true, motorShip: true },
       });
+
+      // Antes de cualquier cambio: un buque nuevo debe ser uno del catálogo
+      if (currentOp && typeof updateOperationDto.motorShip === 'string') {
+        const vessel = await this.vesselService.resolveName(updateOperationDto.motorShip, currentOp.motorShip);
+        if ('status' in vessel) return vessel;
+        updateOperationDto.motorShip = vessel.name;
+      }
 
       // Si el site es 1 y hay id_clientProgramming, asegurar que el status sea ASSIGNED
       if (

@@ -18,6 +18,7 @@ import { OperationExportService } from './services/operation-export.service';
 import { OperationTokenService } from './services/operation-token.service';
 import { OperationEmailService } from './services/operation-email.service';
 import { ConfigurationModule } from 'src/configuration/configuration.module';
+import { VesselModule } from 'src/vessel/vessel.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { ConfigurationModule } from 'src/configuration/configuration.module';
     OperationWorkerModule,
     TariffModule,
     ConfigurationModule,
+    VesselModule,
     forwardRef(() => WorkerModule),
     forwardRef(() => BillModule),
   ],

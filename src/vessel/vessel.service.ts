@@ -123,6 +123,21 @@ export class VesselService implements OnApplicationBootstrap {
     }));
   }
 
+  /**
+   * Nombre del buque que se puede guardar en una operación: el del catálogo, o
+   * vacío (es opcional). `current` es el que ya tiene la operación: se conserva
+   * aunque no esté en el catálogo, para poder editar operaciones antiguas.
+   */
+  async resolveName(name: string, current?: string | null): Promise<{ name: string } | ServiceError> {
+    const typed = name.trim();
+    if (!typed || typed === current?.trim()) return { name: typed };
+    const text = normalizeVesselName(typed);
+    const vessel = text
+      ? await this.prisma.vessel.findFirst({ where: { searchText: text }, orderBy: { lastEta: 'desc' }, select: { name: true } })
+      : null;
+    return vessel ?? { status: 400, message: `Vessel "${typed}" is not in the catalog: select it from the list` };
+  }
+
   async summary() {
     const { _count, _max } = await this.prisma.vessel.aggregate({ _count: { _all: true }, _max: { updateAt: true } });
     return { total: _count._all, lastUpdate: _max.updateAt };

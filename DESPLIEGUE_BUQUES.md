@@ -24,3 +24,14 @@ Autocompletado del nombre del buque (`Operation.motorShip`) con los buques que a
 | `DIMAR_VESSELS_URL` | Cambia la dirección de la consulta de DIMAR |
 
 El servidor necesita salida a internet hacia `sitmar.dimar.mil.co`.
+
+## 4. Orden de despliegue con la app móvil
+
+El servidor rechaza (400) un buque que no esté en el catálogo. Las versiones de la app hasta la 1.0.12+16
+envían texto libre, así que hay que retirarlas al desplegar:
+
+1. Publicar en Google Play la versión de la app con la lista de buques (versionCode 17 o mayor) y esperar la aprobación.
+2. Desplegar el servidor y comprobar con `GET /api/vessels/summary` que el catálogo cargó (unos 6.000 buques).
+3. Desplegar la web.
+4. En Configuraciones, crear o actualizar `VERSION_MINIMA_APP` (ACTIVE) con ese versionCode: las versiones
+   anteriores muestran "Debes actualizar".
